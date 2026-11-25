@@ -123,7 +123,8 @@ fi
 # mandatory baseline cannot prove that the session or chain is inactive.
 STATE_STATUS="$(tdd_state_status "$STATE_FILE")"
 if [ "$STATE_STATUS" = "missing" ]; then
-  stop_on_invalid_state "the session-state file is missing"
+  REMEDY_HINT="$(printf '%s' "$INPUT" | node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/codex-session-adopt-v1.js" --quiet 2>/dev/null)"
+  stop_on_invalid_state "the session-state file is missing" "${REMEDY_HINT:-Send a message in this chat for the session recovery instructions.}"
 fi
 [ "$STATE_STATUS" = "invalid" ] && stop_on_invalid_state
 ACTIVE_STATE="$(tdd_session_active "$STATE_FILE")"

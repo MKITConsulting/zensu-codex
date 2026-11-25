@@ -24,6 +24,8 @@ const REFUSALS = Object.freeze({
   EXECUTING_UNIDENTIFIED: 'executing-installation-unidentified',
   BACKWARDS: 'backwards',
   WORKFLOW_STATE: 'workflow-state-unreadable',
+  MISSING_STATE: 'workflow-state-missing',
+  INTERRUPTED_RECOVERY: 'workflow-recovery-interrupted',
 });
 
 const REFUSAL_TEXT = Object.freeze({
@@ -35,7 +37,9 @@ const REFUSAL_TEXT = Object.freeze({
   [REFUSALS.NOT_SIBLING]: 'the installed plugin is not a sibling of the bound installation',
   [REFUSALS.EXECUTING_UNIDENTIFIED]: 'the bound or the installed plugin version cannot be identified',
   [REFUSALS.BACKWARDS]: 'the installed plugin is older than the bound one',
-  [REFUSALS.WORKFLOW_STATE]: 'its workflow state is missing or unreadable',
+  [REFUSALS.WORKFLOW_STATE]: 'its workflow state is unreadable or unsafe',
+  [REFUSALS.MISSING_STATE]: 'its workflow state file is missing',
+  [REFUSALS.INTERRUPTED_RECOVERY]: 'its previous workflow recovery was interrupted',
 });
 
 function canonicalDirectory(value, label) {
@@ -162,7 +166,6 @@ function installationVerdict(record, pluginRoot) {
 
 function adoptableRecord(options) {
   const bound = boundRecord(options);
-  if (bound.served) return refusal(REFUSALS.ALREADY_SERVED, { context: bound.served });
   if (bound.refusal) return refusal(bound.refusal);
   const { record, recordsDir, controlRoot, pluginRoot } = bound;
   let projectRoot;
@@ -179,23 +182,50 @@ function adoptableRecord(options) {
     return refusal(REFUSALS.FOREIGN_PROJECT);
   }
   if (cwd !== projectRoot) return refusal(REFUSALS.FOREIGN_PROJECT);
-  if (record.plugin_root === pluginRoot) {
-    const current = servedContext(recordsDir, options.sessionId);
-    if (current && current.plugin_root === pluginRoot) return refusal(REFUSALS.ALREADY_SERVED, { context: current });
-    return refusal(REFUSALS.SAME_INSTALLATION);
-  }
-  const installation = installationVerdict(record, pluginRoot);
+  if (!bound.served && record.plugin_root === pluginRoot) return refusal(REFUSALS.SAME_INSTALLATION);
+  const installation = bound.served
+    ? { adoptable: true, recorded: record.plugin_version, executing: record.plugin_version }
+    : installationVerdict(record, pluginRoot);
   if (!installation.adoptable) return installation;
-  const versions = { recorded: installation.recorded, executing: installation.executing };
-  if (core.inspectWorkflowState({ projectRoot, sessionId: options.sessionId }).state !== 'present') {
-    return refusal(REFUSALS.WORKFLOW_STATE, versions);
+  const binding = { recordsDir, controlRoot, pluginRoot, projectRoot, expectedPluginRoot: record.plugin_root,
+    recorded: installation.recorded, executing: installation.executing };
+  const state = core.inspectWorkflowState({ projectRoot, sessionId: options.sessionId });
+  if (state.state === 'missing') return refusal(REFUSALS.MISSING_STATE, { ...binding, file: state.file });
+  if (state.state !== 'present') {
+    try {
+      const pending = core.pendingRecoveryCandidate({ projectRoot, sessionId: options.sessionId });
+      if (pending) return refusal(REFUSALS.INTERRUPTED_RECOVERY, { ...binding, mode: pending.mode });
+    } catch {
+      // Failure to inspect an interrupted write leaves the original refusal in force.
+    }
+    return refusal(REFUSALS.WORKFLOW_STATE);
   }
-  return { adoptable: true, adopted: false, recordsDir, controlRoot, pluginRoot, projectRoot, ...versions };
+  if (bound.served) return refusal(REFUSALS.ALREADY_SERVED, { context: bound.served });
+  return { adoptable: true, adopted: false, ...binding };
 }
 
-function adoptForHook(options) {
+function recoveryHint(file) {
+  return `Stage the original document from this chat's trusted backup at ${JSON.stringify(file + '.backup')}, then send \`zensu recover-session --restore\` as the entire message. If no usable backup exists, sending \`zensu recover-session --start-fresh\` confirms that the previous workflow and any open review history are lost.`;
+}
+
+// Recovery may follow a failed resumed SessionStart. Supply the same validated
+// main-thread context a successful start would have supplied.
+function renderMainContext(context, sessionId) {
+  return [
+    core.renderMainContext(context),
+    `ZENSU_SESSION_KEY=${core.sessionKey(sessionId)}`,
+    'Export this exact injected key in every model-issued root-dependent shell command.',
+    'CODEX_THREAD_ID is never a Session Control selector; do not supply or discover it.',
+  ].join(' ');
+}
+
+function adoptForHook(options, recoveryMode) {
   const verdict = adoptableRecord(options);
-  if (!verdict.adoptable) return verdict;
+  const recovering = recoveryMode && (verdict.reason === REFUSALS.MISSING_STATE
+    || (verdict.reason === REFUSALS.INTERRUPTED_RECOVERY && recoveryMode === verdict.mode));
+  if (!verdict.adoptable && !recovering) return verdict;
+  const state = { projectRoot: verdict.projectRoot, sessionId: options.sessionId };
+  let recovery;
   core.registerContext({
     recordsDir: verdict.recordsDir,
     host: 'codex',
@@ -204,10 +234,15 @@ function adoptForHook(options) {
     pluginRoot: verdict.pluginRoot,
     pluginData: verdict.controlRoot,
     supersedeInstallation: true,
+    expectedPluginRoot: verdict.expectedPluginRoot,
+    prepareExisting() {
+      if (recovering) recovery = core.recoverWorkflowState({ ...state, mode: recoveryMode });
+      else core.readWorkflowState(state);
+    },
   });
   const context = core.readContext({ recordsDir: verdict.recordsDir, sessionId: options.sessionId, expectedHost: 'codex' });
   if (context.plugin_root !== verdict.pluginRoot) throw new Error('the re-bound record does not name the executing installation');
-  return { adoptable: true, adopted: true, context, recorded: verdict.recorded, executing: verdict.executing };
+  return { adoptable: true, adopted: true, recovery, context, recorded: verdict.recorded, executing: verdict.executing };
 }
 
 function refusalText(verdict) {
@@ -215,6 +250,11 @@ function refusalText(verdict) {
 }
 
 function adoptionNotice(verdict) {
+  if (verdict.reason === REFUSALS.INTERRUPTED_RECOVERY) return `This chat’s previous workflow recovery was interrupted. Send \`zensu recover-session --${verdict.mode}\` again to finish it.`;
+  if (verdict.recovery === 'restored') return 'Zensu restored the validated backup for this chat and bound it to the installed plugin. Its workflow and review state were preserved.';
+  if (verdict.recovery === 'rebuilt') return 'Zensu bound this chat to the installed plugin and recorded BASELINE_REBUILT. The previous workflow history is lost. Any unfinished review must start again.';
+  if (verdict.recovery === 'present') return 'Zensu found a valid workflow document already in place and preserved it.';
+  if (verdict.reason === REFUSALS.MISSING_STATE) return `This chat’s workflow state file is missing. ${recoveryHint(verdict.file)}`;
   if (verdict.adopted) {
     return `Zensu Session Control re-bound this chat from Zensu ${verdict.recorded} to the installed Zensu ${verdict.executing} after a plugin update; the Zensu workflow continues in this chat.`;
   }
@@ -250,6 +290,7 @@ function main(argv) {
   try {
     const verdict = adoptForHook({ home: process.env.HOME, sessionId: payload.session_id, cwd: payload.cwd });
     if (verdict.reason === REFUSALS.FOREIGN_PROJECT) process.stdout.write(REANCHOR_HINT);
+    if (verdict.reason === REFUSALS.MISSING_STATE) process.stdout.write(recoveryHint(verdict.file));
   } catch (error) {
     process.stderr.write(`zensu session-control re-bind failed: ${error.message}\n`);
   }
@@ -265,6 +306,8 @@ module.exports = {
   adoptForHook,
   adoptionNotice,
   refusalText,
+  recoveryHint,
+  renderMainContext,
   readPayload,
 };
 

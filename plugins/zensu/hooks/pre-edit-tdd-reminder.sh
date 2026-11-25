@@ -130,7 +130,8 @@ fi
 # baseline passes through, while a missing/deleted baseline fails closed.
 STATE_STATUS="$(tdd_state_status "$STATE_FILE")"
 if [ "$STATE_STATUS" = "missing" ]; then
-  deny_invalid_state "the session-state file is missing"
+  REMEDY_HINT="$(printf '%s' "$PAYLOAD" | node "$CLAUDE_PLUGIN_ROOT/hooks/lib/codex-session-adopt-v1.js" --quiet 2>/dev/null)"
+  deny_invalid_state "the session-state file is missing" "${REMEDY_HINT:-Send a message in this chat for the session recovery instructions.}"
 fi
 [ "$STATE_STATUS" = "invalid" ] && deny_invalid_state
 ACTIVE_STATE="$(tdd_session_active "$STATE_FILE")"

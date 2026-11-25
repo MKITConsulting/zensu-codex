@@ -168,6 +168,9 @@ function servedOrAdoptedContext({ home, recordsDir, pluginRoot, payload }) {
   const verdict = adoption.adoptForHook({ home, sessionId: payload.session_id, cwd: payload.cwd, executingPluginRoot: pluginRoot });
   if (verdict.adopted || verdict.reason === adoption.REFUSALS.ALREADY_SERVED) return verdict.context;
   const refused = adoption.refusalText(verdict);
+  if (verdict.reason === adoption.REFUSALS.MISSING_STATE) {
+    throw Object.assign(new Error(`re-bind refused: ${refused}`), { missingWorkflowFile: verdict.file });
+  }
   if (verdict.reason === adoption.REFUSALS.FOREIGN_PROJECT) throw directive.projectMismatch(`${failure.message}; re-bind refused: ${refused}`);
   throw new Error(refused ? `${failure.message}; re-bind refused: ${refused}; start a new chat to continue the Zensu workflow` : failure.message);
 }
@@ -284,6 +287,9 @@ function main() {
   try {
     trusted = revalidateSessionContext(payload);
   } catch (error) {
+    if (error.missingWorkflowFile && principals.classifyPreToolPayload(payload) === principals.PRINCIPALS.MAIN) {
+      return deny(`immutable context revalidation failed: ${error.message}. ${adoption.recoveryHint(error.missingWorkflowFile)}`);
+    }
     deny(`immutable context revalidation failed: ${error.message}. ${error.code === directive.PROJECT_MISMATCH ? directive.REANCHOR_HINT : RETRUST_HINT}`);
     return;
   }
