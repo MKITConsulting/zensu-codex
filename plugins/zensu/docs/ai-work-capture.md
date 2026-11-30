@@ -382,9 +382,11 @@ names `minimumVersion` too, and `scope_unavailable` adds `code` and `message`. E
 The messages name zensu-cli 0.22.0, the plugin's minimum, although the capability check
 still accepts an older release that declares every flag it needs. They name
 `zensu update` for a CLI at v0.19.0 or later and the original installer below it. They
-name installer commands only when the capture's API host is the SaaS default,
-`https://api.zensu.dev`: a self-hosted host is told to update from its Zensu
-distribution or administrator, and a host the helper does not know yet gets both.
+leave the installer commands out only for a host the helper knows to be self-hosted,
+which is told to update from its Zensu distribution or administrator. The SaaS
+default, `https://api.zensu.dev`, gets the installer commands, and a host the helper
+does not know yet gets both. The CLI checks of preflight and of a first `begin` run
+before a receipt or a context answer names the host, so their refusals name both.
 
 
 The Stop hook prints `{"systemMessage": "<message>"}` and exits 0. Measured on Codex
