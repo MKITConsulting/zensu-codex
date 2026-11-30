@@ -75,6 +75,16 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.11.7] - 2026-11-30
+
+### Fixed
+
+- **workflow**: End the turn while the implementation choice is open (#109)
+- **implement**: Harden feature-id resolution and its filter checks (#99)
+- **security-review**: Ask the user which review outcome to record (#107)
+- **security-review**: Stop offering the decisions only an admin can make (#106)
+
 ## [0.11.6] - 2026-11-26
 
 ### Changed
