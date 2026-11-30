@@ -212,6 +212,29 @@ OUT17="$(cwd_payload "implement a debounce helper" "s17" "$P16/on" \
 [ "$OUT17" = "FIRED" ] && check "C17 a project config in the payload cwd with hooks.tddReminder:true -> fires" PASS || check "C17 payload-cwd project opt-in (got '$OUT17')" FAIL
 rm -rf "$P16"
 
+# The primer can be the only instruction in a chat with the per-turn reminder
+# disabled. Check both emitted instructions in both modes.
+P18="$(mktemp -d -t tddrem-XXXXXX)"
+mkdir -p "$P18/.test-home"
+for strict in false true; do
+  printf '{"hooks":{"tddImplementation":%s}}' "$strict" > "$P18/config.json"
+  for hook in "$HOOK" "$PLUGIN_DIR/hooks/session-start-primer.sh"; do
+    if cwd_payload "go ahead" "s18" "$P18" \
+      | env HOME="$P18/.test-home" ZENSU_CONFIG="$P18/config.json" bash "$hook" \
+      | node -e '
+          const { additionalContext: text } = JSON.parse(require("fs").readFileSync(0)).hookSpecificOutput;
+          const required = [/final response and end the turn/i, /do not use an asynchronous question tool/i,
+            /no tool calls|or call any tools while waiting/i, /for this task/i, /ambiguous/i];
+          process.exit(required.every((rule) => rule.test(text)) ? 0 : 1);
+        '; then
+      check "$(basename "$hook"), strict=$strict: an open choice ends the turn" PASS
+    else
+      check "$(basename "$hook"), strict=$strict: an open choice ends the turn" FAIL
+    fi
+  done
+done
+rm -rf "$P18"
+
 echo "----"
 echo "test-tdd-reminder-hook: $PASS PASS / $FAIL FAIL"
 [ "$FAIL" -eq 0 ]
