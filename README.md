@@ -131,8 +131,9 @@ flowchart TD
 
 ## Requirements
 
-- **Zensu CLI ≥ 0.2.0** (`zensu --version`) on `PATH` — the plugin drives Zensu
-  through it. Install: `curl -fsSL https://zensu.dev/install.sh | sh`, then
+- **Zensu CLI 0.22.0 or later** (`zensu --version`) on `PATH` — the plugin drives
+  Zensu through it, and automatic work capture names that minimum when the CLI is
+  missing or too old. Install: `curl -fsSL https://zensu.dev/install.sh | sh`, then
   `zensu auth login`.
 - **Codex CLI 0.144.1** (`codex --version`) is the validated and eval-pinned
   host version for the current plugin/session-control contract.
