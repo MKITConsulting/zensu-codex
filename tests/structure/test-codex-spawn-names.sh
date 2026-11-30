@@ -113,13 +113,30 @@ check('tdd says the role never goes into task_name', fanOut.includes('never goes
 check('tdd binds a role only when no project file shadows it', fanOut.includes('.codex/agents/') && fanOut.includes('.codex/config.toml'));
 check('tdd gives an unbound reviewer its role contract',
   fanOut.includes('`developer_instructions`') && fanOut.includes('agents/zensu-review-aspect.toml') && consume.includes('agents/zensu-code-reviewer.toml'));
-check('tdd reports an unbound reviewer as default and writable', fanOut.includes('`default`') && fanOut.includes('`host-profile-v1`') && fanOut.includes('final report'));
+check('tdd reports an unbound reviewer as default and confines it through the review window',
+  fanOut.includes('An unbound reviewer runs as `default`') && fanOut.includes('final report')
+  && fanOut.includes('from `--tdd-complete` until `--chain-done`') && fanOut.includes('every hooked tool call of every subagent')
+  && !fanOut.includes('which can still edit project files'));
 check('tdd keeps reviewers packet-only by contract and names the code-mode gap',
   fanOut.includes('Bound or not, they are packet-only by contract') && fanOut.includes('which code mode does not yet enforce'));
+check('tdd spawns nothing over a project default role and follows a spawn deny',
+  fanOut.includes('A project role named `default`') && fanOut.includes('spawn nothing') && fanOut.includes('follow the deny reason'));
+check('tdd names the name field and every .codex/agents depth as role sources',
+  fanOut.includes('the `name` field of a `.toml` file anywhere under its `.codex/agents/`'));
 check('tdd routes the reviewer findings in the main thread', consume.includes('no hook fires on its completion'));
-check('tdd ties the fan-out confinement claim to role binding',
+check('tdd ties the fan-out confinement claim to the review window',
   !skill('tdd').includes('is strictly read-only') && !skill('tdd').includes('five read-only')
-  && skill('tdd').includes('by contract, plus the reviewer profile and capability gate where the role is bound'));
+  && skill('tdd').includes('by contract, plus the capability gate, which denies every hooked tool call of every subagent from `--tdd-complete` until `--chain-done`'));
+check('tdd settles the role binding before --tdd-complete arms the chain',
+  skill('tdd').includes("Before step 1, settle step 4's role binding") && skill('tdd').includes('do not run step 1')
+  && skill('tdd').includes('or because the project\'s `.codex` files cannot be read'));
+check('tdd names the way out of an open review window and keeps the model off the project files',
+  fanOut.includes('A chain left open keeps the subagent deny until `$zensu-self-review` closes it')
+  && fanOut.includes("never edit the project's `.codex` files yourself") && fanOut.includes('A removed definition counts only in a new chat'));
+for (const name of ['pr-team-review', 'ghost-scan', 'plan-review']) {
+  check(`${name} stops its fan-out at an open review chain`,
+    skill(name).includes('the capability gate denies every tool call of every subagent, so close that chain with `$zensu-self-review` first'));
+}
 
 const doc = (file) => flat(read(path.join(plugin, file)));
 for (const file of ['skills/implement/SKILL.md', 'skills/zensu-help/SKILL.md', 'AGENTS.zensu.md']) {
@@ -137,6 +154,9 @@ check('implement and zensu-help number the reviewer thread-wide',
   ['skills/implement/SKILL.md', 'skills/zensu-help/SKILL.md'].every((file) => doc(file).includes('so it never restarts in a later chain')));
 check('zensu-help claims no unconditional read-only reviewer',
   !doc('skills/zensu-help/SKILL.md').includes('READ-ONLY') && doc('skills/zensu-help/SKILL.md').includes('which code mode does not yet enforce'));
+check('zensu-help names the review-window deny and the refused shadowed spawn',
+  doc('skills/zensu-help/SKILL.md').includes('the capability gate denies every tool call of every subagent, bound role or not')
+  && doc('skills/zensu-help/SKILL.md').includes('the capability gate refuses such a spawn'));
 
 const primers = read(path.join(plugin, 'hooks', 'session-start-primer.sh')).split('\n').filter((line) => line.includes('"additionalContext"'));
 check('both session primers point at the spelled spawn call',

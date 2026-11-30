@@ -154,7 +154,7 @@ BLOCKS="$(tdd_increment_counter "$SESSION_ID" stopBlocks)" || stop_on_invalid_st
 case "$BLOCKS" in ''|*[!0-9]*) stop_on_invalid_state ;; esac
 if [ "$BLOCKS" -gt "$CAP" ]; then
   [ "$(tdd_state_status "$STATE_FILE")" = "invalid" ] && stop_on_invalid_state
-  echo "zensu chain-enforcer: review chain did not converge after ${BLOCKS} nudges (cap ${CAP}); allowing stop. Run \$zensu-reset-review-limit and re-spawn the zensu-code-reviewer subagent under a fresh task_name such as zensu_code_reviewer_<n>, with <n> the lowest number no agent of this thread has used yet (list_agents shows them; on the classic surface, where spawn_agent takes no task_name, leave task_name out and skip list_agents), to continue, or set ZENSU_CHAIN=off." >&2
+  echo "zensu chain-enforcer: review chain did not converge after ${BLOCKS} nudges (cap ${CAP}); allowing stop. Run \$zensu-reset-review-limit and re-spawn the zensu-code-reviewer subagent under a fresh task_name such as zensu_code_reviewer_<n>, with <n> the lowest number no agent of this thread has used yet (list_agents shows them; on the classic surface, where spawn_agent takes no task_name, leave task_name out and skip list_agents), to continue, or set ZENSU_CHAIN=off. Until the chain is done or the user drops it with --tdd-reset, the capability gate denies every tool call of every subagent." >&2
   allow_stop
 fi
 

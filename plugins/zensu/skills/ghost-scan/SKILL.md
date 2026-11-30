@@ -152,6 +152,11 @@ features that span modules, live behind entry points, or are only legible from
 tests, data models, or docs. Augment it — never replace it — with a parallel
 fan-out of read-only analysis lenses, then consolidate in this main thread. This
 is the house pattern already used by `$zensu-plan-review` and `$zensu-tdd` Phase 6.
+While a `$zensu-tdd` review chain of this chat is open (after `--tdd-complete`,
+before `--chain-done`), the capability gate denies every tool call of every
+subagent, so close that chain with `$zensu-self-review` first or ask the user
+whether to drop it with `--tdd-reset`, and never merge the results of subagents
+whose calls were denied.
 
 1. **Spawn the lenses in ONE parallel batch.** Spawn read-only exploration
    subagents (Codex multi-agent: ask Codex to run these analysis agents — Codex
