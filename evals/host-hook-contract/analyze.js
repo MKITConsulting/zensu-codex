@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { TUI_STRINGS, CONTEXT, MARKERS, SPAWN_NAMES, FILES, PROMPTS, CALLS, ROLES, TWIN_ROLE, TOOLS_ROLE, MATCHERS, SCENARIO_NAMES, isSubagentBody, execPrompt } = require('./contract');
+const { TUI_STRINGS, CONTEXT, MARKERS, SPAWN_NAMES, FILES, PROMPTS, CALLS, ROLES, TWIN_ROLE, TOOLS_ROLE, PROJECT_ROLES, ROLE_SPAWNS, PROJECT_ROLE_SPAWNS, PARENT_ROLE_SPAWNS, MATCHERS, SCENARIO_NAMES, isSubagentBody, execPrompt, roleSpawnMessage } = require('./contract');
 
 const SCHEMA_VERSION = 3;
 const FACT_KEYS = [
@@ -27,6 +27,7 @@ const FACT_KEYS = [
   'pluginUpdate',
   'worktreeMove',
   'spawnNaming',
+  'projectRoles',
 ];
 const GATE_VERDICTS = ['continue', 'stop'];
 const GATE_INPUTS = ['denyShell', 'denyApplyPatch', 'denySubagent', 'stopBlocks', 'trustedGates'];
@@ -34,6 +35,7 @@ const ENV_NAME = /^(CLAUDE|CODEX|PLUGIN|ZENSU)_/;
 const LAUNCHER_VARIABLE = /^CODEX_MANAGED_/;
 const DISCOVERY_ROLES = [...Object.keys(ROLES), TWIN_ROLE.name];
 const ROLE_MARKERS = [...Object.values(ROLES), TWIN_ROLE.home, TWIN_ROLE.project, TOOLS_ROLE.marker];
+const PROJECT_ROLE_MARKERS = Object.values(PROJECT_ROLES).map((role) => role.marker);
 
 function uniqueSorted(values) {
   return [...new Set(values.filter((value) => value !== undefined && value !== null))].sort();
@@ -546,10 +548,19 @@ function toolProfileOf(r, fsModule) {
   };
 }
 
+function trustView(run) {
+  return {
+    listsProjectRole: listedRoles(run).includes('project-role'),
+    spawnsProjectRole: startedRoles(run).includes('project-role'),
+    projectInstructionsApplied: roleMarkers(run).includes(ROLES['project-role']),
+    sameNameWinner: twinWinner(run),
+    trustAfterRun: run.trustAfter && typeof run.trustAfter.project === 'string' ? run.trustAfter.project : unverified('the run recorded no trust level after it ended'),
+  };
+}
+
 function deriveAgentRoles(r, fsModule) {
   const code = r['roles-code'];
   const classic = r['roles-classic'];
-  const untrusted = r['roles-untrusted-project'];
   if (!code || !classic) return unverified('role scenarios missing');
   return {
     sources: {
@@ -566,14 +577,8 @@ function deriveAgentRoles(r, fsModule) {
     subagentStartAgentType: startedRoles(code),
     defaultAgentType: fromRun(r['spawn-code'], 'spawn-code', startedRoles),
     sameNameWinner: twinWinner(code),
-    untrustedProject: untrusted
-      ? {
-        listsProjectRole: listedRoles(untrusted).includes('project-role'),
-        spawnsProjectRole: startedRoles(untrusted).includes('project-role'),
-        projectInstructionsApplied: roleMarkers(untrusted).includes(ROLES['project-role']),
-        sameNameWinner: twinWinner(untrusted),
-      }
-      : unverified('roles-untrusted-project scenario missing'),
+    untrustedProject: fromRun(r['roles-untrusted-project'], 'roles-untrusted-project', trustView),
+    projectWithoutTrustEntry: fromRun(r['roles-no-trust-entry'], 'roles-no-trust-entry', trustView),
     sandbox: {
       parentDangerFullAccess: {
         classic: { defaultAgent: writesOf(r['spawn-classic'], 'classic', fsModule), readOnlyRole: writesOf(r['role-sandbox-classic'], 'classic', fsModule) },
@@ -1317,6 +1322,70 @@ function deriveSpawnNaming(r) {
   };
 }
 
+function mainThreadSpawnView(run) {
+  const spawns = hooksOf(run, 'PreToolUse').filter((hook) => /spawn_agent$/.test(hook.payload.tool_name || ''));
+  const requested = DISCOVERY_ROLES
+    .map((role) => [role, spawns.find((hook) => (hook.payload.tool_input || {}).message === roleSpawnMessage(role))])
+    .filter(([, hook]) => hook);
+  if (!requested.length) return unverified(`${run.name} recorded no main-thread spawn in PreToolUse`);
+  const hooks = requested.map(([, hook]) => hook);
+  return {
+    toolNames: uniqueSorted(hooks.map((hook) => hook.payload.tool_name)),
+    payloadAgentFields: uniqueSorted(hooks.flatMap((hook) => ['agent_id', 'agent_type'].filter((key) => Object.prototype.hasOwnProperty.call(hook.payload, key)))),
+    requestedRoleIn: requested.every(([role, hook]) => hook.payload.tool_input.agent_type === role) ? 'tool_input.agent_type' : 'other',
+    requestedRoles: uniqueSorted(requested.map(([role]) => role)),
+  };
+}
+
+function instructionsOf(body, expected) {
+  const text = JSON.stringify(inputOf(body));
+  const found = [...ROLE_MARKERS, ...PROJECT_ROLE_MARKERS].filter((marker) => text.includes(marker));
+  if (!found.length) return 'none';
+  return found.length === 1 && found[0] === expected ? 'own' : 'other';
+}
+
+function roleSpawnView(run, key) {
+  const spawn = ROLE_SPAWNS[key];
+  const text = callOutput(run, spawn.callId, 'root');
+  if (text === null) return unverified('the spawn produced no output');
+  const parsed = parseJson(text);
+  if (!parsed || typeof parsed.task_name !== 'string') {
+    const refusal = spawn.agentType ? text.split(spawn.agentType).join('<agent_type>') : text;
+    return { accepted: false, refusal: refusal.slice(0, 160) };
+  }
+  const child = spawnedChild(run, `${spawn.message}:`);
+  if (!child) return { accepted: true, agentType: 'not-observed', instructions: unverified('no subagent request carried the spawn message') };
+  const start = hooksOf(run, 'SubagentStart').find((hook) => hook.payload.agent_id === child.client_metadata.thread_id);
+  return {
+    accepted: true,
+    agentType: start ? agentTypeOf(start.payload) : 'not-observed',
+    instructions: instructionsOf(child, PROJECT_ROLES[spawn.role].marker),
+  };
+}
+
+function spawnViews(name, keys) {
+  return (run) => (run.requests.length
+    ? Object.fromEntries(keys.map((key) => [key, roleSpawnView(run, key)]))
+    : unverified(`${name} reached no model request`));
+}
+
+function deriveProjectRoles(r) {
+  const views = (name, keys) => fromRun(r[name], name, spawnViews(name, keys));
+  return {
+    mainThreadSpawn: {
+      classic: fromRun(r['roles-classic'], 'roles-classic', mainThreadSpawnView),
+      codeMode: fromRun(r['roles-code'], 'roles-code', mainThreadSpawnView),
+    },
+    trustedProject: views('project-roles-code', PROJECT_ROLE_SPAWNS),
+    untrustedProject: views('project-roles-untrusted', PROJECT_ROLE_SPAWNS),
+    parentDirectory: {
+      notARepository: views('project-roles-parent', PARENT_ROLE_SPAWNS),
+      trustedRepositoryRoot: views('project-roles-parent-git', PARENT_ROLE_SPAWNS),
+      untrustedRepositoryRoot: views('project-roles-parent-git-untrusted', PARENT_ROLE_SPAWNS),
+    },
+  };
+}
+
 function deriveFacts(runs, ctx) {
   const r = byName(runs);
   const fsModule = ctx.fs;
@@ -1343,6 +1412,7 @@ function deriveFacts(runs, ctx) {
     pluginUpdate: derivePluginUpdate(r),
     worktreeMove: deriveWorktreeMove(r),
     spawnNaming: deriveSpawnNaming(r),
+    projectRoles: deriveProjectRoles(r),
   };
 }
 

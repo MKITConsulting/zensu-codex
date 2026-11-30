@@ -44,6 +44,13 @@ contract does not name. The fixture recorder runs inside the installed plugin
 and cannot load it, so the probe hands it its deny and Stop markers through the
 `PROBE_MODE` environment variable.
 
+Each scenario runs in its own project directory, or in a `project` subdirectory
+of it when the scenario measures the directory above. `config.toml` trusts each
+of these directories unless the scenario marks one `trust_level = "untrusted"`
+or leaves it without a trust entry, and after every `codex exec` run the probe
+reads back the trust level the run left for its project, because `codex exec`
+records a trust level of its own for a project that has none.
+
 `mock-model.js` serves the Responses API and hands every request to the
 scenario's responder in `probe.js`. The responder replays a script of function
 calls, code-mode `exec` calls and messages, each tool call with a fixed call id.
@@ -65,7 +72,7 @@ only record, so the analysis can see which matcher fires for which tool. The
 fixture also ships a skill and an agent role, to measure how the host names and
 finds them.
 
-`probe.js` runs 72 scenarios on three tool surfaces. An unknown model slug gets
+`probe.js` runs 78 scenarios on three tool surfaces. An unknown model slug gets
 the classic surface with plain function tools. `gpt-6-sol`, a catalog slug
 marked `tool_mode: code_mode_only`, gets code mode, where every tool runs inside
 one JavaScript `exec` tool. `gpt-5.5`, the one catalog model without that mark,
@@ -75,7 +82,16 @@ gets plain function tools with a freeform `apply_patch` and no multi-agent tools
   shell, `apply_patch` and spawning, from the root thread and inside a subagent;
   the Stop shapes; subagents, their tool calls and their SubagentStop blocks,
   also a hold that outlasts the parent's wait; agent roles, their sandbox, the
-  shipped reviewer profile and the children it can spawn; a subagent's messages
+  shipped reviewer profile and the children it can spawn; the PreToolUse payload
+  of a main-thread role spawn; the project role sources, each spawned and waited
+  for in turn: a role file named by its `name` field and not by its file name, a
+  file without `name`, a file in a `.codex/agents/` subdirectory, an
+  `[agents.<name>]` table in `.codex/config.toml` and a project role named
+  `default`, in a trusted project and in one marked untrusted, and a parent
+  directory's `.codex/agents/` and `[agents.<name>]` table, without a git
+  repository there, as a trusted repository root and as a repository root
+  marked untrusted; the roles of a project marked untrusted and of one without a
+  trust entry; a subagent's messages
   to the root thread; the code-mode spawn naming rules, with a hyphenated
   `task_name`, `list_agents` after an agent finished, a re-spawn of its
   `task_name`, and spawns with and without `fork_turns`; compaction; the
@@ -172,7 +188,9 @@ the native-binary walk on a fake npm layout, the process-group cleanup, the
 app-server client's shutdown and escalation, the `runProcess` timeout and its
 refusal while stopping, the probe's handling of one and of two SIGINTs while a
 fake Codex runs, the mock, the responder routing, the fixture matchers,
-the schema extractor and its binary resolution, the reviewer role rewrite, that
+the schema extractor and its binary resolution, the reviewer role rewrite, the
+trust entries each scenario writes and the reader of the trust level a run
+leaves, the spawn sequence of the project role scenarios, that
 leaves without their source scenario read `unverified`, that each recorded
 `conditions` matches the scenario table, and that the scenario order runs every
 untrusted-hook scenario before the first trust grant.
