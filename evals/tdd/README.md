@@ -14,6 +14,13 @@ fixture and asserting on the plugin's **post-run state**, not on model prose.
 
 ## Run
 
+- To reproduce the workflow-choice regression, run `node evals/tdd/workflow-choice.js`
+  from the repository root with an authenticated Codex CLI. This local live
+  model test uses a temporary, read-only project. It supplies the checkout's
+  emitted reminder to an interactive app-server chat and observes tool events
+  across three turns. It delays the reply, sends an ambiguous go-ahead, then
+  selects direct implementation. Only the last turn may capture the reference
+  frame. The renderer is a fixture tool; the model and turn boundaries are real.
 - Structure only (no API): `bash run.sh --self-check` — also runs in
   `tests/run-all.sh --self-check`.
 - Live (COSTS API credits, needs `codex` authed + `promptfoo`/`npx`):
