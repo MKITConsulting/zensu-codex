@@ -39,7 +39,8 @@ command sequence above is non-negotiable on every step.
 ## When to Use
 
 - After a plan adds executable code, Codex's trusted primer and `AGENTS.md`
-  convention ask whether to use this flow; Codex has no plan-approval hook event.
+  convention ask whether to use this flow. End the turn with the question and
+  wait for an explicit choice for this task before invoking the skill.
 - `$zensu-implement` Step 3 hands you a feature specification built from the Zensu feature + security context.
 - A user invokes `$zensu-tdd` directly with a feature spec.
 

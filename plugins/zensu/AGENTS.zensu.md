@@ -38,7 +38,10 @@ For any task that adds or modifies executable code:
 1. Plan the change first.
 2. **Before implementing, ask the user whether to run the strict TDD flow**
    (`$zensu-tdd`). Skip the question only for: doc-only changes, an explicit TDD
-   preference the user already stated, or a non-interactive run.
+   preference for this task, or an unattended run with no human available.
+   Ask in the final response and end the turn. Leave tools idle until the user
+   chooses. If the reply is ambiguous, end the next turn with a clarification.
+   A previous task’s choice or time spent waiting supplies no answer.
 3. On **yes**: run `$zensu-tdd` — strict RED→GREEN, one step at a time. The
    PreToolUse phase-gate blocks production edits until a failing test exists for
    the step; declare each phase with `zensu-log.sh --phase …`. On **no**:
