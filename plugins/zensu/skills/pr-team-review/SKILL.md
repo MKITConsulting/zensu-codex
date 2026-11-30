@@ -36,6 +36,8 @@ If `<pr-url>` is missing, ask the user.
 
 Five phases. Track each through the session's progress channel: `update_plan` when the session exposes it, otherwise a short prose checklist.
 
+While a `$zensu-tdd` review chain of this chat is open (after `--tdd-complete`, before `--chain-done`), the capability gate denies every tool call of every subagent, so close that chain with `$zensu-self-review` first or ask the user whether to drop it with `--tdd-reset`, and never merge the results of subagents whose calls were denied.
+
 ### Phase A — Scout + Persona-Cast
 
 **A.1 Scout (read-only) + Worktree Setup:**

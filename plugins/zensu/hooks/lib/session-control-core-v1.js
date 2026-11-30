@@ -1415,6 +1415,10 @@ function describeOpenWork(state) {
   return '';
 }
 
+function reviewWindowOpen(state) {
+  return state.active === true && state.implComplete === true && state.chainDone !== true;
+}
+
 function discardOpenWork(state) {
   const reset = workflowBaseline();
   for (const field of WORKFLOW_DISCARD_KEEPS) delete reset[field];
@@ -1662,6 +1666,7 @@ module.exports = {
   stampWorkflowState,
   workflowBaseline,
   describeOpenWork,
+  reviewWindowOpen,
   discardOpenWork,
   initializeWorkflowState,
   mutateWorkflowState,
