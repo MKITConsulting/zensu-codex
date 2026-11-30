@@ -50,6 +50,11 @@ Not for: authoring a brand-new review from scratch, or planning unbuilt work (us
    - When several items are independent, fan them out across parallel subagents (one
      per item or cluster), each returning a patch for files no other item
      touches. A single small item does not need fan-out — fix it inline.
+   - While a `$zensu-tdd` review chain of this chat is open (after `--tdd-complete`,
+     before `--chain-done`), the capability gate denies every tool call of every
+     subagent, so close that chain with `$zensu-self-review` first or ask the user
+     whether to drop it with `--tdd-reset`, and never merge the results of subagents
+     whose calls were denied.
    - Spawn each fix agent with one `spawn_agent` call: `task_name: "fix_<item>"`,
      where `<item>` is the item's worklist number or, for a cluster, its short
      topic lowercased, with every run of characters other than `a-z` and `0-9`

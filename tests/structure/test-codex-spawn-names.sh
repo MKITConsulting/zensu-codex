@@ -133,9 +133,11 @@ check('tdd settles the role binding before --tdd-complete arms the chain',
 check('tdd names the way out of an open review window and keeps the model off the project files',
   fanOut.includes('A chain left open keeps the subagent deny until `$zensu-self-review` closes it')
   && fanOut.includes("never edit the project's `.codex` files yourself") && fanOut.includes('A removed definition counts only in a new chat'));
-for (const name of ['pr-team-review', 'ghost-scan', 'plan-review']) {
-  check(`${name} stops its fan-out at an open review chain`,
-    skill(name).includes('the capability gate denies every tool call of every subagent, so close that chain with `$zensu-self-review` first'));
+const OPEN_CHAIN = 'the capability gate denies every tool call of every subagent, so close that chain with `$zensu-self-review` first';
+for (const name of ['pr-team-review', 'ghost-scan', 'plan-review', 'pr-fix-findings']) {
+  const at = skill(name).indexOf(OPEN_CHAIN);
+  check(`${name} stops its fan-out at an open review chain`, at !== -1);
+  check(`${name} names the open review chain before its first spawn`, at !== -1 && at < skill(name).indexOf('spawn_agent'));
 }
 
 const doc = (file) => flat(read(path.join(plugin, file)));
