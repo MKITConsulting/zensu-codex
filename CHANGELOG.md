@@ -76,6 +76,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.11.8] - 2026-11-30
+
+### Added
+
+- **ai-work**: Print one fixed message per capture failure (#111)
+
 ## [0.11.7] - 2026-11-30
 
 ### Fixed
