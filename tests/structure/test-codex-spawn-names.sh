@@ -88,7 +88,8 @@ const section = (name, from, to) => {
   return start === -1 || end === -1 ? '' : flat(text.slice(start, end));
 };
 for (const [label, text, needles] of [
-  ['pr-team-review Phase A deep-diff helpers', section('pr-team-review', 'For PRs > 50 files', '**A.2 Persona-Cast:**'), ['task_name: "team_diff_<area>"', 'apart from the Phase B reviewers', 'read-only by instruction only', 'which code mode does not yet enforce', 'git -C "$WORKTREE" diff origin/<base>...<SHA> -- <area paths>', 'denies it the shell, spawning and every path outside the project root', 'never to edit anything', 'the `baseRefName` from step 1', "it starts without the lead's turns"]],
+  ['pr-team-review Phase A deep-diff helpers', section('pr-team-review', 'For PRs > 50 files', '**A.2 Persona-Cast:**'), ['task_name: "team_diff_<area>"', 'apart from the Phase B reviewers', 'read-only by instruction only', 'which code mode does not yet enforce', 'git -C "$WORKTREE" diff origin/<base>...<SHA> -- <area paths>', 'denies it the shell, spawning and every path outside the project root', 'it has no hooked tool that can read `$WORKTREE` (in code mode its outer `exec` fires no hook and its reach is not measured)', 'never to edit anything', 'the `baseRefName` from step 1', "it starts without the lead's turns"]],
+  ['pr-team-review Phase B reviewers', section('pr-team-review', '### Phase B — Reviewer Spawn', '### Phase C — Collect + Debate'), ['task_name: "team_<role_id>"', "apart from other skills' subagents", 'returns its JSON as its final message, the only text of a subagent the parent receives', 'Codex offers it no file-read tool', 'denies it the shell, spawning and every path outside the project root', 'no hooked tool that can read the PR or write its JSON (in code mode its outer `exec` fires no hook and its reach is not measured)', 'git -C "$WORKTREE" diff origin/<base>...<SHA> -- <persona paths>', 'never in `$REPO`', 'the `baseRefName` from step 1', 'from `rules/reviewer-personas.md`', 'the Shared Output Schema', 'never paste the whole diff into every prompt', 'never to edit anything', 'Your result is your final message', 'do not run commands, read files or write files', 'read-only by instruction only', 'which code mode does not yet enforce']],
   ['pr-fix-findings fan-out', section('pr-fix-findings', '3. **Triage for parallelism.**', '5. **Land the changes.**'), ['task_name: "fix_<item>"', 'also when a later loop iteration fixes the same item again', 'the review thread with the comment body, its path and line', '(`headRefName` from step 1)', 'denies it the shell, spawning and every path outside the project root', 'the path and current text of every file it may change', 'returns its fix as a patch against that text instead of applying it', 'Where these limits leave a fan-out nothing to do, fix inline', 'apply every patch in this thread inside `$zensu-tdd`', 'That holds by instruction only', 'in code mode its outer `exec` tool fires no hook', 'record `git status --porcelain` before the batch', 'still holds the text you put in its prompt', 'stop and report any other new path instead of deleting it']],
 ]) {
   check(`${label} section exists`, text.length > 0);
@@ -96,6 +97,49 @@ for (const [label, text, needles] of [
     .filter((needle) => !text.includes(needle));
   check(`${label} spells the spawn call`, missing.length === 0, missing.map((needle) => `missing: ${needle}`));
 }
+
+const teamDir = path.join(plugin, 'skills', 'pr-team-review');
+const between = (file, from, to) => {
+  const text = read(file);
+  const start = text.indexOf(from);
+  const end = start === -1 ? -1 : (to === null ? text.length : text.indexOf(to, start + from.length));
+  return start === -1 || end === -1 ? '' : flat(text.slice(start, end));
+};
+const teamRule = (name) => path.join(teamDir, 'rules', name);
+for (const [label, text, needles] of [
+  ['pr-team-review Phase C step 1', between(skillFile('pr-team-review'), '### Phase C — Collect + Debate', '2. Normalize'), ["Write each reviewer's final message verbatim to `$WORKDIR/<role>.json`", 'even when it is not valid JSON', 'the reviewers cannot write files', 'returned no final message']],
+  ['pr-team-review Critical Conventions', between(skillFile('pr-team-review'), '## Critical Conventions', null), ['Run every read for the reviewers in the worktree, never in the main repo', 'return their JSON as their final message', 'the lead writes each one to `$WORKDIR/<role>.json`', 'Reviewers never read the worktree or write a file']],
+  ['pr-team-review workflow Phase B pitfalls', between(teamRule('workflow.md'), '## Phase B — Spawn Pitfalls', '## Phase C — Debate Strategy'), ['Run every persona read in `$WORKTREE`, never in `$REPO`', 'returns its JSON, the only text of a subagent the parent receives', 'the lead writes it to `$WORKDIR/<role>.json`', 'Inject ALL context and evidence in the prompt', 'it can read no file at all through a hooked tool', 'Paste the persona template and the output schema into the prompt']],
+  ['pr-team-review persona output section', between(teamRule('reviewer-personas.md'), '## Shared Output Schema', '## Persona Pool'), ['Every persona returns, as its final message, one JSON object', 'the lead writes it to `$WORKDIR/<role>.json`', 'a persona reads nothing itself', 'pastes the output into the persona prompt', 'The **Useful commands** under each persona below are reads of this kind for the lead to run']],
+  ['pr-team-review ddd-strategic prompt template', between(teamRule('reviewer-personas.md'), '### `ddd-strategic`', '### `ddd-tactical`'), ['refinement context `<documents>`', 'as your final message — that message is your result']],
+]) {
+  check(`${label} exists`, text.length > 0);
+  const missing = needles.filter((needle) => !text.includes(needle));
+  check(`${label} follows the packet design`, missing.length === 0, missing.map((needle) => `missing: ${needle}`));
+}
+const TEAM_STALE = [
+  'it has no file-read tool, so it cannot read `$WORKTREE`',
+  'its written `$WORKDIR/<role>.json` is the durable output',
+  'plus the output path `<WORKDIR>/<role>.json`',
+  'Working directory for all git/grep/find/file reads',
+  'Use `git -C <WORKTREE> ...` or `cd <WORKTREE>`',
+  'Output JSON goes to the absolute path',
+  'Each reviewer writes structured JSON',
+  'parallel `Read` calls',
+  'Reviewer agents `cd` into the worktree',
+  'Reviewers write to `$WORKDIR/<role>.json`',
+  'Reviewer prompts MUST inject `$WORKTREE`',
+  'Inject `$WORKTREE` into every reviewer prompt',
+  'writes `$WORKDIR/<role>.json`; the lead consumes that file',
+  'the agent can `Read` `rules/reviewer-personas.md`',
+  'Every persona writes `$WORKDIR/<role>.json`',
+  'MUST run with `$WORKTREE` as the working directory',
+  'refinement context `<paths>`',
+  'Return once the JSON file is written',
+  'Read every file under `<context-paths>`',
+];
+const teamStale = walk(teamDir).flatMap((file) => TEAM_STALE.filter((phrase) => flat(read(file)).includes(phrase)).map((phrase) => `${rel(file)}: ${phrase}`));
+check('no pr-team-review text sends a reviewer to the worktree or to a JSON file', teamStale.length === 0, teamStale);
 
 const tdd = read(skillFile('tdd')).split('\n');
 const stepLine = (prefix) => tdd.find((line) => line.startsWith(prefix)) || '';

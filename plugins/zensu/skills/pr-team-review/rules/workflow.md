@@ -27,7 +27,7 @@ After `worktree add`:
 - the worktree is in DETACHED HEAD at the PR head SHA; `git -C "$WORKTREE" rev-parse HEAD` echoes that SHA.
 - Both share `.git` — disk overhead is roughly the working-tree size, not double the repo.
 
-**Reviewer prompts MUST inject `$WORKTREE`** as the working directory for all git/grep/file operations. See Phase B Spawn Pitfalls.
+**The lead runs every reviewer read in `$WORKTREE`** (git, grep and file reads) and pastes the output into the reviewer prompts, because the reviewers cannot read it themselves. See Phase B Spawn Pitfalls.
 
 **Locating `$REPO`:** if the current CWD is the right repo for `<owner>/<repo>`, use that. Otherwise search `~/IdeaProjects/<repo>`, `~/code/<repo>`, `~/work/<repo>` — if none match, ask the user. Never invent paths.
 
@@ -62,12 +62,12 @@ For docs-only PRs (only `*.md` changes), skip multi-cast — go straight to `doc
 
 ## Phase B — Spawn Pitfalls
 
-- **Inject `$WORKTREE` into every reviewer prompt** — explicit instruction: "use `$WORKTREE` as CWD for git/grep/file reads; never `cd` into the main repo at `$REPO`". Without this, agents default to running git commands wherever and can clobber the user's branch (see Worktree-Isolation section above).
+- **Run every persona read in `$WORKTREE`, never in `$REPO`**: the lead runs each persona's diff and reads with `git -C "$WORKTREE" ...` or `cd "$WORKTREE"`. The user works in `$REPO` in parallel, and a stray `git checkout` there would clobber their branch (see Worktree-Isolation section above).
 - **Parallel spawn matters**: ask Codex to run the whole cast as subagents in ONE parallel batch. Serial spawning wastes wall-clock time (each reviewer takes 1-2 min — parallel completes in 2 min, serial in 16 min).
-- **Each subagent returns its result**: it runs to completion and writes `$WORKDIR/<role>.json`; the lead consumes that file. There is no background/idle/messaging layer on Codex.
+- **Each subagent returns its result as its final message**: it runs to completion and returns its JSON, the only text of a subagent the parent receives; the lead writes it to `$WORKDIR/<role>.json` and consumes that file. There is no background/idle/messaging layer on Codex.
 - **Spawn each subagent under its role's `task_name`** as SKILL.md Phase B spells it (`task_name: "team_<role_id>"`), so the lead can track which persona is which and re-run a single one if it fails.
-- **Inject ALL context in the prompt**: the agent starts fresh with no history. Include PR metadata, head SHA, base ref, `$WORKTREE` path, `--context` paths verbatim, `--conversation` text.
-- **Reference the persona template in the prompt**: don't inline the full template — the agent can `Read` `rules/reviewer-personas.md` if it needs the schema.
+- **Inject ALL context and evidence in the prompt**: the agent starts fresh with no history, and it can read no file at all through a hooked tool (in code mode its outer `exec` fires no hook and its reach is not measured): Codex offers it no file-read tool, and while the Zensu hooks are trusted, the capability gate denies a `default` subagent the shell and every path outside the project root. Include PR metadata, head SHA, base ref, the persona's hunks and the output of its reads, the `--context` documents it needs and the `--conversation` text. Never hand it a path to read instead.
+- **Paste the persona template and the output schema into the prompt**: the agent has no way to read `rules/reviewer-personas.md`, so give it the role's Focus, its filled-in Prompt template and the Shared Output Schema verbatim.
 
 ## Phase C — Debate Strategy
 
@@ -76,7 +76,7 @@ For docs-only PRs (only `*.md` changes), skip multi-cast — go straight to `doc
 - Reviewers explicitly contradict on a major decision (e.g., one says APPROVE, three say REQUEST_CHANGES).
 - Naming/architecture decision requires multi-stakeholder buy-in beyond what the lead can adjudicate.
 
-**Schema normalization:** reviewers may write slightly different schemas — handle defensively:
+**Schema normalization:** reviewers may return slightly different schemas — handle defensively:
 
 ```bash
 # Inspect actual keys
@@ -90,7 +90,7 @@ Common variations:
 
 Normalize during read, not before — keep the raw files for debug.
 
-**Broken JSON:** if `jq` errors on a file, use `Read` to inspect and parse the structure manually. Common cause: agent embedded a code block containing `{` that breaks naive JSON parsers (rare with modern agents but possible).
+**Broken JSON:** if `jq` errors on a file, inspect its raw text and parse the structure manually. Common causes: the reviewer wrapped the object in a code fence or added prose around it despite the output instruction, or embedded a code block containing `{` that breaks naive JSON parsers. Strip the wrapper in your parsed copy and keep the raw file as returned.
 
 **Convergence map:** when N agents flag the same line, that's high-signal. Merge into one inline comment citing all sources ("Convergence: backend-idiom, rest-api, tests-qa all flagged this — ..."). Increases the comment's authority + reduces duplicate noise on the PR.
 
@@ -123,7 +123,7 @@ Default 25. Strategy when consolidated findings exceed cap:
 
 - **`gh api` POST 422 line out-of-diff**: drop the offending comment, retry POST with reduced `comments[]` array.
 - **`gh api` POST 401**: tell user to `gh auth refresh`.
-- **Reviewer subagent dies mid-run**: its `$WORKDIR/<role>.json` is missing or empty; re-run that single persona subagent with its role and prompt under a `task_name` not yet used in this thread (SKILL.md Phase B: the lowest free `_2`, `_3`, … suffix), because Codex refuses the dead agent's name.
+- **Reviewer subagent dies mid-run or returns an empty result**: there is no final message, or only an empty one, to write to `$WORKDIR/<role>.json`; re-run that single persona subagent with its role and the same packet under a `task_name` not yet used in this thread (SKILL.md Phase B: the lowest free `_2`, `_3`, … suffix), because Codex refuses the dead agent's name.
 - **All reviewers report APPROVE**: still post the review with `event=COMMENT` summarising strengths — user values the audit trail.
 - **PR closed/merged while review runs**: detect via `gh pr view --json state`; abort gracefully, save artifacts.
 - **Worktree / branch-checkout collisions** (path already exists, branch already checked out, orphaned dir): no longer occur — each run gets a fresh `mktemp -d` workspace and the worktree is DETACHED at the head SHA (it never checks out the `pr-<n>-review` branch). After a crash the worktree just lingers under its random `$WORKDIR`; `git -C "$REPO" worktree prune` clears the stale bookkeeping and the next run is unaffected.

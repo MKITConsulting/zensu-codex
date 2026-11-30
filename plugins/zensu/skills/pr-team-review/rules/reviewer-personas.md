@@ -4,7 +4,7 @@
 
 ## Shared Output Schema
 
-Every persona writes `$WORKDIR/<role>.json` with this minimum shape:
+Every persona returns, as its final message, one JSON object with this minimum shape, and nothing else; the lead writes it to `$WORKDIR/<role>.json` (SKILL.md Phase C):
 
 ```json
 {
@@ -33,13 +33,13 @@ Hard caps: ≤ 8 inline findings per persona. Severity meaning:
 
 **Hard rule for `body` field**: NO Markdown tables. GitHub PR view compresses tables into unreadable narrow columns. Use code fences, bullet lists, and bold prefixes only. Internal fields like `test_coverage_matrix` may stay as JSON objects — they are not posted, the lead synthesises them into prose for the overall body.
 
-**Working directory**: The skill injects `$WORKTREE` — the absolute path to this run's detached worktree (the `wt/` subdir of an `mktemp -d` workspace) — into every persona prompt. ALL git/grep/find/file-read commands MUST run with `$WORKTREE` as the working directory:
+**Evidence**: a persona reads nothing itself. It runs as a `default` subagent: Codex offers it no file-read tool, and while the Zensu hooks are trusted, the capability gate denies it the shell and every path outside the project root, and this run's worktree and workspace both lie outside it. The lead runs each persona's reads with `$WORKTREE` (the absolute path to this run's detached worktree, the `wt/` subdir of an `mktemp -d` workspace) as the working directory and pastes the output into the persona prompt, each under the command that produced it:
 
-- `git -C "$WORKTREE" diff origin/<base>...HEAD ...`
+- `git -C "$WORKTREE" diff origin/<base>...<SHA> -- <persona paths>`
 - `cd "$WORKTREE" && grep -rn "pattern" src/`
-- `Read $WORKTREE/src/.../File.java`
+- the full text of `$WORKTREE/src/.../File.java` where its hunks alone cannot be judged
 
-**Never** `cd` into the user's main repo at `$REPO` (`~/IdeaProjects/.../<repo>`). The user has parallel work there — any `git checkout`, `git switch`, or stray write would clobber their branch. Output JSON paths (`$WORKDIR/<role>.json`) remain absolute and outside the worktree. `--context=` paths likewise remain absolute (refinement repos, glossary files).
+The **Useful commands** under each persona below are reads of this kind for the lead to run. **Never** run them in the user's main repo at `$REPO` (`~/IdeaProjects/.../<repo>`). The user has parallel work there — any `git checkout`, `git switch`, or stray write would clobber their branch. The lead also reads the `--context=` documents (refinement repos, glossary files) and pastes what the persona needs; `$WORKDIR/<role>.json` is written by the lead alone.
 
 ## Persona Pool
 
@@ -55,7 +55,7 @@ git diff origin/<base>...HEAD -- docs/DDD/
 grep -rn "BoundedContext\|@ApplicationModule" src/
 ```
 
-**Prompt template:** You are reviewing PR #<n> as DDD Strategic. Inputs: PR head SHA `<sha>`, base `<base>`, files `<count>`, refinement context `<paths>`, conversation context `<text>`. Check: BC naming consistency (code/docs/REST/tests/glossary), Context Map alignment, Published Language contracts (events crossing BC boundaries), supplier/customer relationships, BC vs ACL labelling. Output `$WORKDIR/ddd-strategic.json` per shared schema. Max 6 inline findings. Return once the JSON file is written — that file is your result.
+**Prompt template:** You are reviewing PR #<n> as DDD Strategic. Inputs: PR head SHA `<sha>`, base `<base>`, files `<count>`, refinement context `<documents>`, conversation context `<text>`, and the evidence pasted below. Check: BC naming consistency (code/docs/REST/tests/glossary), Context Map alignment, Published Language contracts (events crossing BC boundaries), supplier/customer relationships, BC vs ACL labelling. Max 6 inline findings. Return one JSON object per the shared schema as your final message — that message is your result.
 
 ### `ddd-tactical`
 
@@ -83,7 +83,7 @@ grep -rn "@Transactional" src/main/   # find boundaries
 grep -rn "@PreAuthorize\|@PostAuthorize" src/main/
 ```
 
-**Prompt template:** Detect stack from `build.gradle`/`pom.xml`/`package.json`. Review framework-idiomatic patterns + watch for anti-patterns (HTTP-in-Tx, manual SecurityContext access, brittle string-matching on exception messages, missing `@Transactional(readOnly=true)` on queries). Max 8 inline findings.
+**Prompt template:** Detect stack from `build.gradle`/`pom.xml`/`package.json` (the lead pastes the one the repo has). Review framework-idiomatic patterns + watch for anti-patterns (HTTP-in-Tx, manual SecurityContext access, brittle string-matching on exception messages, missing `@Transactional(readOnly=true)` on queries). Max 8 inline findings.
 
 ### `persistence-db`
 
@@ -153,7 +153,7 @@ ls <context-path>
 grep -rn "<topic>" <context-path>
 ```
 
-**Prompt template:** Read every file under `<context-paths>`. For each domain concept (status workflow, mandatory fields, enums, snapshot semantics, number-series modes), compare against code. Output a `wiki_alignment` map with PASS/PARTIAL/FAIL per concept. Flag missing enum values, missing mandatory fields, wrong status names. Max 8 inline findings.
+**Prompt template:** Read every context document the lead pasted (every file under `<context-paths>`). For each domain concept (status workflow, mandatory fields, enums, snapshot semantics, number-series modes), compare against the code in the evidence. Output a `wiki_alignment` map with PASS/PARTIAL/FAIL per concept. Flag missing enum values, missing mandatory fields, wrong status names. Max 8 inline findings.
 
 ### `frontend-component`
 
@@ -201,7 +201,7 @@ grep -rn "<topic>" <context-path>
 
 **Focus:** Clarity, consistency, cross-links, glossary alignment, broken anchor links, code-block syntax tags.
 
-**Prompt template:** Read every changed doc. Flag: dead links, glossary inconsistencies, missing code-fence languages, contradictions with sibling docs. Max 8 inline findings.
+**Prompt template:** Read every changed doc in full; the lead pastes each one's text, not only its hunks. Flag: dead links, glossary inconsistencies, missing code-fence languages, contradictions with sibling docs. Max 8 inline findings.
 
 ## Casting Rules of Thumb
 
