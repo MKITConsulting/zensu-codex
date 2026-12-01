@@ -77,6 +77,22 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.11.9] - 2026-12-01
+
+### Changed
+
+- **implement**: Pin M16's exit and stdout clauses with isolated self-tests (#108)
+- **readme**: Present strict TDD as opt-in, vanilla as the default (#113)
+
+### Fixed
+
+- **workflow**: Remember the implementation choice for the Codex session (#118)
+- **review-chain**: Read every .codex up to the filesystem root and record the Codex 0.166.0 role sources (#116)
+- **skills**: Hand the pr-team-review panel its evidence in the prompt and write its JSON in the lead (#115)
+- **review-chain**: Confine every subagent during a review and refuse project-shadowed reviewer roles (#114)
+- **skills**: Hand the Codex fan-out subagents only what the capability gate lets them use (#105)
+
 ## [0.11.8] - 2026-11-30
 
 ### Added
