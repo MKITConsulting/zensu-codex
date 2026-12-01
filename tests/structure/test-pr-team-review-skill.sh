@@ -142,7 +142,7 @@ pins('P8b Reading the PR safely', between(skillFile, '**Reading the PR safely.**
   'the `--context` documents are the one exception',
   'is_bin() {',
   'MB="$(git -C "$WORKTREE" merge-base "origin/<base>" "$SHA")"',
-  'for ref in "$SHA" "$MB"; do',
+  'for ref in "$SHA" "${MB:?run the MB line above first}"; do',
   ': >| "$WORKDIR/backend-idiom.binary"',
   '-- < "$WORKDIR/backend-idiom.text"',
   'is_bin "$p" && continue',
@@ -234,6 +234,10 @@ pins('P8p A.1 checks the base branch name', between(skillFile, '**A.1 Scout (rea
   "The base branch's name is not yours either: type as <base> below only the name",
   'gh pr view <n> --repo <owner>/<repo> --json title,body,headRefName,files,',
 ]);
+pins('P8q Phase A and B name the merge base among the recipe inputs', read(skillFile), [
+  "`$SHA` the head SHA from step 5 and `$MB` the merge base from the recipe's `MB` line, and give the helper",
+  "`$SHA` the head SHA from step 5 and `$MB` the merge base from the recipe's `MB` line;",
+]);
 const schema = between(rule('reviewer-personas.md'), '## Shared Output Schema', "## Evidence (the lead's reads)");
 pins('P8i persona schema section', schema, ['Every persona returns, as its final message, one JSON object', 'the lead writes it to `$WORKDIR/<role>.json`']);
 check('P8i the schema section reviewers receive holds no lead-facing read', schema.length > 0 && !['$REPO', 'git -C', 'Useful commands'].some((needle) => schema.includes(needle)));
@@ -316,6 +320,7 @@ const STALE = [
   '|| ref="origin/<base>"',
   'is the `baseRefName` from step 1',
   'PR JSON `baseRefName` is authoritative',
+  'for ref in "$SHA" "$MB"; do',
 ];
 const skillFiles = [skillFile, ...fs.readdirSync(path.join(skillDir, 'rules')).filter((name) => name.endsWith('.md')).map(rule)];
 const stale = skillFiles.flatMap((file) => STALE.filter((phrase) => flat(read(file)).includes(phrase)).map((phrase) => `${path.basename(file)}: ${phrase}`));
@@ -548,6 +553,17 @@ try {
     const checkRun = stepRuns.find((run) => run.line.includes('--jq .baseRefName'));
     const leaked = stepRuns.filter((run) => run !== checkRun && run.out.includes('baseRefName'));
     check(`P9z ${shell}: step 1 shows the base name only as the check line's own output`, stepOne.length >= 2 && checkRun !== undefined && checkRun.out === 'main\n' && leaked.length === 0 && planted(['PWNED_FLIP']).length === 0, [`step 1 lines ${stepOne.length}`, checkRun ? `check printed ${JSON.stringify(checkRun.out)}` : 'no check line', ...leaked.map((run) => `shows baseRefName: ${run.line.slice(0, 60)}`)]);
+    const splitLines = recipe.split('\n');
+    const splitFrom = splitLines.findIndex((line) => line.startsWith('is_bin() {'));
+    const splitTo = splitLines.findIndex((line) => line.startsWith('done < "$WORKDIR/backend-idiom.paths"'));
+    const split = splitFrom >= 0 && splitTo > splitFrom ? splitLines.slice(splitFrom, splitTo + 1).join('\n') : '';
+    const noMbDir = fs.mkdtempSync(path.join(sandbox, 'no-mb-'));
+    fs.copyFileSync(path.join(workdir, 'backend-idiom.paths'), path.join(noMbDir, 'backend-idiom.paths'));
+    const noMbEnv = Object.fromEntries(Object.entries({ ...env, WORKDIR: noMbDir }).filter(([key]) => key !== 'MB'));
+    const noMb = shellRun(shell, ['-c', split], { cwd: sandbox, env: noMbEnv, encoding: 'utf8' });
+    const noMbFile = path.join(noMbDir, 'backend-idiom.text');
+    const noMbText = fs.existsSync(noMbFile) ? fs.readFileSync(noMbFile, 'utf8') : '';
+    check(`P9aa ${shell}: the binary split run without the merge base stops and lists no path as text`, split !== '' && noMb.status !== 0 && (noMb.stderr || '').includes('MB') && noMbText === '', [`exit ${noMb.status}`, `text list ${JSON.stringify(noMbText)}`, (noMb.stderr || '').slice(0, 200)]);
     const message = [
       '{"role":"security","summary":"uses `touch PWNED_TICK` and $(touch PWNED_SUB) and ${HOME}",',
       ' "inline_findings":[{"body":"a quote \' and \\" and a \\\\ backslash"}]}',
