@@ -2,7 +2,7 @@
 'use strict';
 
 const fs = require('node:fs');
-const path = require('node:path');
+const { sessionBinding } = require('./codex-session-binding-v1.js');
 const core = require('./session-control-core-v1.js');
 
 const MAX_PAYLOAD_BYTES = 1024 * 1024;
@@ -117,15 +117,6 @@ function hookOutput(additionalContext, hookEventName) {
 
 function disclose(message) {
   process.stderr.write(`zensu: ${message}\n`);
-}
-
-function sessionBinding(sessionId) {
-  const home = process.env.HOME;
-  if (typeof home !== 'string' || home === '') throw new Error('HOME is unset');
-  const recordsDir = path.join(home, '.zensu', 'session-control', 'codex', 'v3', 'records');
-  const context = core.readContext({ recordsDir, sessionId, expectedHost: 'codex' });
-  if (context.plugin_root !== path.resolve(__dirname, '../..')) throw new Error('plugin root does not match the bound runtime');
-  return { projectRoot: context.project_root, key: core.sessionKey(sessionId) };
 }
 
 function presentationTarget(binding) {

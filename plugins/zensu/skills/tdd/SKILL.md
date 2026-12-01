@@ -38,9 +38,11 @@ command sequence above is non-negotiable on every step.
 
 ## When to Use
 
-- After a plan adds executable code, Codex's trusted primer and `AGENTS.md`
-  convention ask whether to use this flow. End the turn with the question and
-  wait for an explicit choice for this task before invoking the skill.
+- For a planned code change, follow the session workflow choice. If it is open,
+  ask once in the final response and wait for an explicit answer. Record the
+  choice through the helper in the trusted primer. Reuse it until the user
+  explicitly switches. A saved workflow choice starts a fresh chain for each
+  new implementation task.
 - `$zensu-implement` Step 3 hands you a feature specification built from the Zensu feature + security context.
 - A user invokes `$zensu-tdd` directly with a feature spec.
 

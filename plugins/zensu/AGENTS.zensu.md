@@ -33,24 +33,22 @@ the `zensu-*` skills, and the `zensu-*` subagents are available. Run
   `zensu features status <id> <new-status>`, not `zensu features update`. Set
   security classification before coding.
 
-## Code changes: plan, then ask about TDD
-For any task that adds or modifies executable code:
-1. Plan the change first.
-2. **Before implementing, ask the user whether to run the strict TDD flow**
-   (`$zensu-tdd`). Skip the question only for: doc-only changes, an explicit TDD
-   preference for this task, or an unattended run with no human available.
-   Ask in the final response and end the turn. Leave tools idle until the user
-   chooses. If the reply is ambiguous, end the next turn with a clarification.
-   A previous task’s choice or time spent waiting supplies no answer.
-3. On **yes**: run `$zensu-tdd` — strict RED→GREEN, one step at a time. The
-   PreToolUse phase-gate blocks production edits until a failing test exists for
-   the step; declare each phase with `zensu-log.sh --phase …`. On **no**:
-   implement directly.
-4. By default the workflow runs in **vanilla mode** (strict RED→GREEN is
-   opt-in via `hooks.tddImplementation=true`) — ask "Run the Zensu workflow (vanilla implementation + review chain)?"
-   instead. `--tdd-begin` echoes the frozen mode (`mode: strict|vanilla`); in
-   vanilla mode RED→GREEN and the phase-gate are off (tests at your discretion)
-   while the evidence audits and the review chain below stay fully enforced.
+## Code changes and the session workflow choice
+Plan each code change first. On the first implementation task, ask the user
+whether to use `$zensu-tdd` or implement directly for this session, unless the
+user already chose. Ask in the final response and end the turn. Leave tools
+idle while waiting. Clarify an ambiguous reply in the same way.
+
+Record the explicit choice using the session-bound helper in the plugin
+primer. Apply it to later tasks without asking again. An explicit switch
+updates the same preference. A new session starts with the choice open.
+Questions and doc-only tasks do not require a choice. For an unattended
+implementation with no saved choice, run the workflow without saving a default.
+
+The workflow starts in vanilla mode by default, with evidence audits and the
+review chain. Setting `hooks.tddImplementation=true` opts into strict RED→GREEN
+discipline. `--tdd-begin` reports the frozen mode. Direct implementation skips
+`--tdd-begin`.
 
 ## After implementing: run the review chain to completion
 When a TDD session finishes implementation, the review chain MUST run before you

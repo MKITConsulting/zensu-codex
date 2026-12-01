@@ -265,6 +265,9 @@ if [ -n "$STATE_HIT" ]; then
   exit 0
 fi
 
+# A saved direct choice releases the previous phase only after its chain closes.
+tdd_direct_after_chain "$STATE_FILE" && exit 0
+
 # Vanilla implementation mode: the per-session `vanilla` flag was frozen into
 # the state file by `--tdd-begin` (hooks.tddImplementation=false at begin time).
 # The gate reads ONLY the state flag — never live config — so a mid-session

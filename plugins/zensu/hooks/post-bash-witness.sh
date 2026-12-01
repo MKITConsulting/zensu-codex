@@ -75,7 +75,8 @@ export ZENSU_SESSION_KEY="$SANITIZED_SESSION"
 # legacy fallback identity is permitted; a missing exact state is a silent
 # no-op so one session can never absorb another session's evidence.
 source "$CLAUDE_PLUGIN_ROOT/hooks/lib/zensu-tdd-phase.sh"
-if [ "$(tdd_session_active "$(tdd_state_file "$SANITIZED_SESSION")")" != "true" ]; then
+STATE_FILE="$(tdd_state_file "$SANITIZED_SESSION")" || exit 0
+if [ "$(tdd_session_active "$STATE_FILE")" != "true" ] || tdd_direct_after_chain "$STATE_FILE"; then
   exit 0
 fi
 

@@ -437,6 +437,13 @@ tdd_chain_done()        { tdd_get_flag "${1:-}" chainDone; }
 tdd_code_review_done()  { tdd_get_flag "${1:-}" codeReviewDone; }
 tdd_self_review_fixed() { tdd_get_flag "${1:-}" selfReviewFixed; }
 
+# A later direct task can reuse the chat after a completed strict chain.
+# Keep the previous phase and evidence intact; an open chain always owns its gates.
+tdd_direct_after_chain() {
+  [ "$(tdd_chain_done "$1")" = "true" ] &&
+    [ "$(node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/workflow-choice-v1.js" --status 2>/dev/null)" = direct ]
+}
+
 tdd_get_counter() {
   local state_file="${1:-}"
   local key="${2:-}"
