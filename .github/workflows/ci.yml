@@ -48,7 +48,8 @@ jobs:
         with:
           node-version: 20
       - run: bash tests/structure/test-skill-text-formats.sh
-      - run: bash tests/structure/test-pr-team-review-skill.sh
+      - if: ${{ !cancelled() }}
+        run: bash tests/structure/test-pr-team-review-skill.sh
 
   session-control-windows:
     name: Session Control (windows-latest, Git Bash)
