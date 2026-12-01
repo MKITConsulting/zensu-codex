@@ -327,6 +327,7 @@ try {
   fs.writeFileSync(path.join(repo, 'README.md'), 'docs\n');
   fs.mkdirSync(path.join(repo, 'docs'));
   fs.writeFileSync(path.join(repo, 'docs', 'Guide.md'), Array.from({ length: 30 }, (_, i) => `guide ${i + 1}`).join('\n') + '\n');
+  fs.writeFileSync(path.join(repo, 'src', 'Hunks.java'), Array.from({ length: 30 }, (_, i) => `hunk ${i + 1}`).join('\n') + '\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
@@ -340,6 +341,8 @@ try {
   fs.writeFileSync(path.join(repo, '.gitattributes'), '*.java diff=fixture\n');
   git('mv', 'docs/Guide.md', 'src/new/Guide.java');
   fs.appendFileSync(path.join(repo, 'src', 'new', 'Guide.java'), 'moved\n');
+  fs.writeFileSync(path.join(repo, 'src', 'Hunks.java'), Array.from({ length: 30 }, (_, i) => (i === 4 || i === 19 ? `hunk ${i + 1} changed` : `hunk ${i + 1}`)).join('\n') + '\n');
+  fs.writeFileSync(path.join(repo, 'src', 'H[u]nks.java'), 'class Glob {}\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'pr');
   const sha = git('rev-parse', 'HEAD');
@@ -358,6 +361,7 @@ try {
   ]) git('config', key, value);
   fs.writeFileSync(path.join(workdir, 'backend-idiom.full'), [oddName, 'docs-setup.md', 'src/new/Moved.java', 'src/new/Delim.java', 'src/old/Moved.java'].map((p) => `${p}\0`).join(''));
   fs.writeFileSync(path.join(workdir, 'empty.paths'), '');
+  fs.writeFileSync(path.join(workdir, 'glob.paths'), 'src/H[u]nks.java\0');
   const env = { ...gitEnv, WORKTREE: repo, WORKDIR: workdir, SHA: sha };
   const planted = (names) => names.filter((name) => [sandbox, repo, workdir].some((dir) => fs.existsSync(path.join(dir, name))));
   const strayScan = (shell) => {
@@ -418,10 +422,17 @@ try {
     check(`P9l ${shell}: a missing base ref stops the recipe`, gone.status !== 0 && (gone.stdout || '').includes('diff against origin/gone failed'));
     check(`P9n ${shell}: a rename whose new path alone matches the slice keeps its old path`, out.includes('rename from docs/Guide.md') && out.includes('rename to src/new/Guide.java'));
     check(`P9o ${shell}: a path with no text at the head is skipped in the full-text loop`, !out.includes('=== src/old/Moved.java') && out.includes('=== src/new/Moved.java'));
+    const hunkFile = out.split(/^(?=diff --git )/m).find((part) => part.startsWith('diff --git a/src/Hunks.java b/src/Hunks.java\n')) || '';
+    const hunkHeads = hunkFile.split('\n').filter((line) => line.startsWith('@@ ')).map((line) => line.slice(0, line.indexOf(' @@') + 3));
+    check(`P9q ${shell}: a repository diff.interHunkContext fuses no hunks`, hunkHeads.join(' ') === '@@ -2,7 +2,7 @@ @@ -17,7 +17,7 @@', hunkHeads);
     const xargsLine = (recipe.match(/^xargs -0 -r .*$/m) || [''])[0];
     const emptyLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/empty.paths"');
     const empty = spawnSync(shell, ['-c', emptyLine], { cwd: sandbox, env, encoding: 'utf8' });
     check(`P9g ${shell}: an empty slice runs no diff`, emptyLine !== xargsLine && empty.status === 0 && empty.stdout === '', [`exit ${empty.status}`, `bytes ${(empty.stdout || '').length}`]);
+    const globLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/glob.paths"');
+    const glob = spawnSync(shell, ['-c', globLine], { cwd: sandbox, env, encoding: 'utf8' });
+    const globFiles = (glob.stdout || '').split('\n').filter((line) => line.startsWith('diff --git '));
+    check(`P9p ${shell}: a slice path holding glob characters reads only that file`, globLine !== xargsLine && glob.status === 0 && globFiles.join('\n') === 'diff --git a/src/H[u]nks.java b/src/H[u]nks.java', [`exit ${glob.status}`, ...globFiles]);
     const message = [
       '{"role":"security","summary":"uses `touch PWNED_TICK` and $(touch PWNED_SUB) and ${HOME}",',
       ' "inline_findings":[{"body":"a quote \' and \\" and a \\\\ backslash"}]}',
