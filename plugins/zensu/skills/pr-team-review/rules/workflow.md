@@ -40,7 +40,7 @@ After `worktree add`:
 
 - **The fetch of `refs/pull/<n>/head` fails with "couldn't find remote ref"**: PR is from a fork. Use `gh pr checkout <n>` inside the worktree — but that command checks out into the *current* CWD, so first `cd "$WORKTREE"` then run it. Never run `gh pr checkout` from `$REPO` root.
 - **Head SHA changes between scout and publish**: re-run the forced fetch of SKILL.md A.1 step 5 and `git rev-parse pr-<n>-review` right before the publish step. The reviews API rejects stale SHAs with HTTP 422.
-- **Wrong base branch**: PR JSON `baseRefName` is authoritative. Don't assume `main`/`dev` — read it, and fetch that branch before any diff (SKILL.md A.1 step 5): a stale `origin/<base>` puts base-branch changes into every persona slice.
+- **Wrong base branch**: the base name that SKILL.md A.1 step 1's check prints is authoritative. Don't assume `main`/`dev` — take it from there, and fetch that branch before any diff (SKILL.md A.1 step 5): a stale `origin/<base>` puts base-branch changes into every persona slice.
 - **Huge PR (> 200 files)**: Cap `--stat` output, use `git diff --name-only` for routing only. Don't dump full diff into agent prompts.
 - **`$REPO` is not a git repo**: `git -C "$REPO" rev-parse --is-inside-work-tree` fails. Stop and ask the user for the right repo-root path.
 

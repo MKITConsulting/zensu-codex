@@ -141,10 +141,12 @@ pins('P8b Reading the PR safely', between(skillFile, '**Reading the PR safely.**
   'git -C "$WORKTREE" cat-file -e "$SHA:$p" 2>/dev/null || continue',
   'the `--context` documents are the one exception',
   'is_bin() {',
+  'MB="$(git -C "$WORKTREE" merge-base "origin/<base>" "$SHA")"',
+  'for ref in "$SHA" "$MB"; do',
   ': >| "$WORKDIR/backend-idiom.binary"',
   '-- < "$WORKDIR/backend-idiom.text"',
   'is_bin "$p" && continue',
-  'Name each binary path of the slice in the prompt as binary and unchecked',
+  'Name each binary path of the slice in the prompt as binary',
   "grep --text --no-color -n -e '<pattern>'",
 ]);
 pins('P8c Phase B packet', between(skillFile, '### Phase B — Reviewer Spawn', '### Phase C — Collect + Debate'), [
@@ -228,8 +230,9 @@ pins('P8n A.1 force-fetches the head and the base branch', between(skillFile, '*
 pins('P8n workflow pattern force-fetches the head and the base branch', between(rule('workflow.md'), '**Pattern:**', 'After `worktree add`:'), [forcedFetch]);
 pins('P8o the commit_id recovery re-fetches the head', read(rule('github-publish.md')), ['Re-run the forced fetch of SKILL.md A.1 step 5']);
 pins('P8p A.1 checks the base branch name', between(skillFile, '**A.1 Scout (read-only) + Worktree Setup:**', '**Critical:**'), [
-  "gh pr view <n> --repo <owner>/<repo> --json baseRefName --jq .baseRefName | LC_ALL=C grep -qx '[A-Za-z0-9._][A-Za-z0-9._/-]*' && echo ok",
-  "The base branch's name is not yours either: type it as <base> below only when",
+  "gh pr view <n> --repo <owner>/<repo> --json baseRefName --jq .baseRefName | LC_ALL=C grep -x '[A-Za-z0-9._][A-Za-z0-9._/-]*'",
+  "The base branch's name is not yours either: type as <base> below only the name",
+  'gh pr view <n> --repo <owner>/<repo> --json title,body,headRefName,files,',
 ]);
 const schema = between(rule('reviewer-personas.md'), '## Shared Output Schema', "## Evidence (the lead's reads)");
 pins('P8i persona schema section', schema, ['Every persona returns, as its final message, one JSON object', 'the lead writes it to `$WORKDIR/<role>.json`']);
@@ -308,6 +311,11 @@ const STALE = [
   'every nested `.git`',
   '-- < "$WORKDIR/backend-idiom.paths"',
   "grep -n -e '<pattern>'",
+  "grep -qx '[A-Za-z0-9._][A-Za-z0-9._/-]*' && echo ok",
+  'headRefName,baseRefName,files',
+  '|| ref="origin/<base>"',
+  'is the `baseRefName` from step 1',
+  'PR JSON `baseRefName` is authoritative',
 ];
 const skillFiles = [skillFile, ...fs.readdirSync(path.join(skillDir, 'rules')).filter((name) => name.endsWith('.md')).map(rule)];
 const stale = skillFiles.flatMap((file) => STALE.filter((phrase) => flat(read(file)).includes(phrase)).map((phrase) => `${path.basename(file)}: ${phrase}`));
@@ -354,9 +362,15 @@ try {
   fs.mkdirSync(path.join(repo, 'docs'));
   fs.writeFileSync(path.join(repo, 'docs', 'Guide.md'), Array.from({ length: 30 }, (_, i) => `guide ${i + 1}`).join('\n') + '\n');
   fs.writeFileSync(path.join(repo, 'src', 'Hunks.java'), Array.from({ length: 30 }, (_, i) => `hunk ${i + 1}`).join('\n') + '\n');
+  fs.writeFileSync(path.join(repo, 'src', 'Gone.java'), Buffer.from(Array.from({ length: 48 }, (_, i) => (i % 3 === 0 ? 0 : 0x47 + (i % 7)))));
+  fs.writeFileSync(path.join(repo, 'src', 'Flip.java'), Buffer.from([0x46, 0x00, 0x4c, 0x00, 0x49, 0x00, 0x50, 0x0a]));
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
+  const mergeBase = git('rev-parse', 'HEAD');
+  git('rm', '-q', 'src/Gone.java');
+  git('commit', '-q', '-m', 'tip');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('reset', '-q', '--hard', mergeBase);
   fs.mkdirSync(path.join(repo, 'src', 'new'));
   git('mv', 'src/old/Moved.java', 'src/new/Moved.java');
   fs.appendFileSync(path.join(repo, 'src', 'new', 'Moved.java'), 'changed\n');
@@ -372,6 +386,8 @@ try {
   fs.writeFileSync(path.join(repo, ':!src'), 'magic\n');
   fs.writeFileSync(path.join(repo, 'src', 'Hidden.java'), 'class Hidden {}\n');
   fs.writeFileSync(path.join(repo, 'src', 'Blob.java'), Buffer.from([0x63, 0x00, 0x42, 0x4c, 0x4f, 0x42, 0x0a]));
+  git('rm', '-q', 'src/Gone.java');
+  fs.writeFileSync(path.join(repo, 'src', 'Flip.java'), 'class Flip {}\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'pr');
   const sha = git('rev-parse', 'HEAD');
@@ -394,6 +410,17 @@ try {
   fs.writeFileSync(path.join(workdir, 'glob.paths'), 'src/H[u]nks.java\0');
   fs.writeFileSync(path.join(workdir, 'magic.paths'), 'src/Hunks.java\0:!src\0');
   const env = { ...gitEnv, WORKTREE: repo, WORKDIR: workdir, SHA: sha };
+  const ghStub = path.join(sandbox, 'gh-stub');
+  fs.mkdirSync(ghStub);
+  fs.writeFileSync(path.join(ghStub, 'gh'), [
+    '#!/bin/sh',
+    'case "$*" in',
+    '  *"--jq .baseRefName"*) echo main ;;',
+    `  *baseRefName*) printf '%s\\n' '{"title":"t","baseRefName":"x$(touch PWNED_FLIP);#"}' ;;`,
+    `  *) printf '%s\\n' '{"title":"t"}' ;;`,
+    'esac',
+    '',
+  ].join('\n'), { mode: 0o755 });
   const planted = (names) => names.filter((name) => [sandbox, repo, workdir].some((dir) => fs.existsSync(path.join(dir, name))));
   const shellRun = (shell, args, options) => spawnSync(shell, shell === 'zsh' ? ['-f', ...args] : args, options);
   const headsOf = (text, file) => (text.split(/^(?=diff --git )/m).find((part) => part.startsWith(`diff --git a/${file} b/${file}\n`)) || '').split('\n').filter((line) => line.startsWith('@@ ')).map((line) => line.slice(0, line.indexOf(' @@') + 3));
@@ -490,7 +517,7 @@ try {
     check(`P9t ${shell}: a PR-supplied -diff attribute hides no hunk`, hiddenHeads.join(' ') === '@@ -0,0 +1 @@' && out.includes('\n+class Hidden {}\n') && !out.includes('Binary files'), hiddenHeads);
     const binFile = path.join(workdir, 'backend-idiom.binary');
     const binary = fs.existsSync(binFile) ? fs.readFileSync(binFile, 'utf8') : null;
-    check(`P9x ${shell}: a binary file in a slice is named, never read as text`, binary === 'src/Blob.java\0' && !out.includes('src/Blob.java') && !out.includes(String.fromCharCode(0)), [`binary list ${JSON.stringify(binary)}`]);
+    check(`P9x ${shell}: a file binary at the head or at the merge base is named, never read as text`, binary === 'src/Blob.java\0src/Flip.java\0src/Gone.java\0' && !['src/Blob.java', 'src/Flip.java', 'src/Gone.java'].some((name) => out.includes(name)) && !out.includes(String.fromCharCode(0)), [`binary list ${JSON.stringify(binary)}`]);
     const xargsLine = (recipe.match(/^xargs -0 -r .*$/m) || [''])[0];
     const emptyLine = xargsLine.replace('"$WORKDIR/backend-idiom.text"', () => '"$WORKDIR/empty.paths"');
     const empty = shellRun(shell, ['-c', emptyLine], { cwd: sandbox, env, encoding: 'utf8' });
@@ -511,11 +538,16 @@ try {
     const search = shellRun(shell, ['-c', searchCmd], { cwd: sandbox, env, encoding: 'utf8' });
     check(`P9v ${shell}: the search read shows the matching line of a file the PR marks -diff`, searchLine !== '' && search.status === 0 && (search.stdout || '').includes(`${sha}:src/Hidden.java:1:class Hidden {}`) && !(search.stdout || '').includes('Binary file'), [`exit ${search.status}`, (search.stdout || '').slice(0, 200)]);
     const baseCheck = (read(skillFile).match(/--jq \.baseRefName \| (.+)$/m) || ['', ''])[1];
-    const baseOk = (name) => (shellRun(shell, ['-c', `printf '%s\\n' "$BASE_NAME" | ${baseCheck}`], { cwd: sandbox, env: { ...env, BASE_NAME: name }, encoding: 'utf8' }).stdout || '') === 'ok\n';
+    const basePrints = (name) => shellRun(shell, ['-c', `printf '%s\\n' "$BASE_NAME" | ${baseCheck}`], { cwd: sandbox, env: { ...env, BASE_NAME: name }, encoding: 'utf8' }).stdout || '';
     const plainNames = ['main', 'release/1.2', 'feature_x-2.0'];
     const hostileNames = ['x";touch${IFS}PWNED_BASE;#', '-x', 'a b', '$(touch PWNED_BASE)', "a'b"];
-    const misjudged = [...plainNames.filter((name) => !baseOk(name)), ...hostileNames.filter((name) => baseOk(name))];
-    check(`P9y ${shell}: the base-name check passes plain branch names and refuses shell syntax`, baseCheck !== '' && misjudged.length === 0 && planted(['PWNED_BASE']).length === 0, misjudged.map((name) => `misjudged: ${name}`));
+    const misjudged = [...plainNames.filter((name) => basePrints(name) !== `${name}\n`), ...hostileNames.filter((name) => basePrints(name) !== '')];
+    check(`P9y ${shell}: the base-name check prints a plain branch name and nothing for shell syntax`, baseCheck !== '' && misjudged.length === 0 && planted(['PWNED_BASE']).length === 0, misjudged.map((name) => `misjudged: ${name}`));
+    const stepOne = (between(skillFile, '**A.1 Scout (read-only) + Worktree Setup:**', '**Critical:**').match(/^gh pr view <n> .*$/gm) || []).map((line) => line.replaceAll('<n>', '1').replaceAll('<owner>/<repo>', 'o/r'));
+    const stepRuns = stepOne.map((line) => ({ line, out: shellRun(shell, ['-c', line], { cwd: sandbox, env: { ...env, PATH: `${ghStub}${path.delimiter}${env.PATH || ''}` }, encoding: 'utf8' }).stdout || '' }));
+    const checkRun = stepRuns.find((run) => run.line.includes('--jq .baseRefName'));
+    const leaked = stepRuns.filter((run) => run !== checkRun && run.out.includes('baseRefName'));
+    check(`P9z ${shell}: step 1 shows the base name only as the check line's own output`, stepOne.length >= 2 && checkRun !== undefined && checkRun.out === 'main\n' && leaked.length === 0 && planted(['PWNED_FLIP']).length === 0, [`step 1 lines ${stepOne.length}`, checkRun ? `check printed ${JSON.stringify(checkRun.out)}` : 'no check line', ...leaked.map((run) => `shows baseRefName: ${run.line.slice(0, 60)}`)]);
     const message = [
       '{"role":"security","summary":"uses `touch PWNED_TICK` and $(touch PWNED_SUB) and ${HOME}",',
       ' "inline_findings":[{"body":"a quote \' and \\" and a \\\\ backslash"}]}',
