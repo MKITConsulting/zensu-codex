@@ -309,7 +309,7 @@ try {
   fs.writeFileSync(secret, 'TOP-SECRET-FIXTURE-VALUE\n');
   fs.writeFileSync(gitConfig, '');
   const gitEnv = {
-    ...process.env,
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_') && key !== 'BASH_ENV' && key !== 'ENV')),
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: gitConfig,
     GIT_AUTHOR_NAME: 'fixture',
@@ -343,6 +343,7 @@ try {
   fs.appendFileSync(path.join(repo, 'src', 'new', 'Guide.java'), 'moved\n');
   fs.writeFileSync(path.join(repo, 'src', 'Hunks.java'), Array.from({ length: 30 }, (_, i) => (i === 4 || i === 19 ? `hunk ${i + 1} changed` : `hunk ${i + 1}`)).join('\n') + '\n');
   fs.writeFileSync(path.join(repo, 'src', 'H[u]nks.java'), 'class Glob {}\n');
+  fs.writeFileSync(path.join(repo, ':!src'), 'magic\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'pr');
   const sha = git('rev-parse', 'HEAD');
@@ -356,14 +357,17 @@ try {
     ['diff.fixture.textconv', tool('textconv.sh', 'TEXTCONV-RAN')],
     ['diff.context', '10'],
     ['diff.interHunkContext', '10'],
+    ['diff.renames', 'false'],
     ['color.ui', 'always'],
     ['color.diff', 'always'],
   ]) git('config', key, value);
   fs.writeFileSync(path.join(workdir, 'backend-idiom.full'), [oddName, 'docs-setup.md', 'src/new/Moved.java', 'src/new/Delim.java', 'src/old/Moved.java'].map((p) => `${p}\0`).join(''));
   fs.writeFileSync(path.join(workdir, 'empty.paths'), '');
   fs.writeFileSync(path.join(workdir, 'glob.paths'), 'src/H[u]nks.java\0');
+  fs.writeFileSync(path.join(workdir, 'magic.paths'), 'src/Hunks.java\0:!src\0');
   const env = { ...gitEnv, WORKTREE: repo, WORKDIR: workdir, SHA: sha };
   const planted = (names) => names.filter((name) => [sandbox, repo, workdir].some((dir) => fs.existsSync(path.join(dir, name))));
+  const shellRun = (shell, args, options) => spawnSync(shell, shell === 'zsh' ? ['-f', ...args] : args, options);
   const strayScan = (shell) => {
     const base = fs.mkdtempSync(path.join(sandbox, 'stray-'));
     const root = path.join(base, 'root');
@@ -379,7 +383,7 @@ try {
     fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
     fs.appendFileSync(path.join(root, 'tracked.txt'), 'dirty\n');
     const strayEnv = { ...gitEnv, ROOT: root, WORKDIR: work, WORKTREE: path.join(work, 'wt') };
-    const mark = spawnSync(shell, ['-c', markLine], { cwd: base, env: strayEnv, encoding: 'utf8' });
+    const mark = shellRun(shell, ['-c', markLine], { cwd: base, env: strayEnv, encoding: 'utf8' });
     const now = Date.now() / 1000;
     const backdate = (target) => {
       fs.utimesSync(target, now - 20, now - 20);
@@ -394,17 +398,20 @@ try {
     fs.writeFileSync(path.join(work, 'changed.paths'), 'y\0');
     fs.writeFileSync(path.join(work, 'wt', 'file.txt'), 'changed\n');
     fs.writeFileSync(path.join(root, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\n');
-    const scan = spawnSync(shell, ['-c', scanLines], { cwd: base, env: strayEnv, encoding: 'utf8' });
+    const scan = shellRun(shell, ['-c', scanLines], { cwd: base, env: strayEnv, encoding: 'utf8' });
     const printed = (scan.stdout || '').split('\n').filter(Boolean);
     const want = ['tracked.txt', 'build/new.log', 'scratch/b.txt', 'docs', '.git/hooks/post-checkout'].map((p) => path.join(root, p)).concat(path.join(work, 'changed.paths'));
     const missing = want.filter((p) => !printed.includes(p));
     const extra = printed.filter((p) => p === work || p.startsWith(path.join(work, 'wt')) || p.startsWith(path.join(work, 'mark')));
     check(`P9m ${shell}: the stray-write scan sees re-edited, ignored, nested untracked and removed files and a new git hook`, mark.status === 0 && scan.status === 0 && missing.length === 0 && extra.length === 0, [`mark exit ${mark.status}, scan exit ${scan.status}`, ...missing.map((p) => `missing: ${p}`), ...extra.map((p) => `extra: ${p}`)]);
   };
-  const shells = ['bash', ...(spawnSync('sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).status === 0 ? ['zsh'] : [])];
+  const shells = ['bash'];
+  if (spawnSync('zsh', ['-f', '-c', 'exit 0']).status === 0) shells.push('zsh');
+  else if (process.platform === 'darwin') check('P9 zsh is available on macOS', false, ['macOS ships zsh, so the zsh legs must run here']);
+  else console.log('  SKIP  P9 zsh is not installed, so the recipes run under bash only');
   for (const shell of shells) {
     strayScan(shell);
-    const run = spawnSync(shell, ['-c', recipe], { cwd: sandbox, env, encoding: 'utf8' });
+    const run = shellRun(shell, ['-c', recipe], { cwd: sandbox, env, encoding: 'utf8' });
     const out = run.stdout || '';
     const ran = planted(['PWNED']);
     check(`P9b ${shell}: the safe-read recipe runs no command from a PR path`, run.status === 0 && ran.length === 0, [`exit ${run.status}`, ran.length ? 'a PR path ran a command' : '', (run.stderr || '').slice(0, 300)]);
@@ -418,7 +425,7 @@ try {
     const tree = fs.existsSync(treeFile) ? fs.readFileSync(treeFile, 'utf8').split('\0') : [];
     fs.rmSync(treeFile, { force: true });
     check(`P9k ${shell}: the head tree's paths are NUL-separated data`, tree.includes('README.md') && tree.includes(oddName));
-    const gone = spawnSync(shell, ['-c', readRecipe.replaceAll('<base>', () => 'gone')], { cwd: sandbox, env, encoding: 'utf8' });
+    const gone = shellRun(shell, ['-c', readRecipe.replaceAll('<base>', () => 'gone')], { cwd: sandbox, env, encoding: 'utf8' });
     check(`P9l ${shell}: a missing base ref stops the recipe`, gone.status !== 0 && (gone.stdout || '').includes('diff against origin/gone failed'));
     check(`P9n ${shell}: a rename whose new path alone matches the slice keeps its old path`, out.includes('rename from docs/Guide.md') && out.includes('rename to src/new/Guide.java'));
     check(`P9o ${shell}: a path with no text at the head is skipped in the full-text loop`, !out.includes('=== src/old/Moved.java') && out.includes('=== src/new/Moved.java'));
@@ -427,12 +434,16 @@ try {
     check(`P9q ${shell}: a repository diff.interHunkContext fuses no hunks`, hunkHeads.join(' ') === '@@ -2,7 +2,7 @@ @@ -17,7 +17,7 @@', hunkHeads);
     const xargsLine = (recipe.match(/^xargs -0 -r .*$/m) || [''])[0];
     const emptyLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/empty.paths"');
-    const empty = spawnSync(shell, ['-c', emptyLine], { cwd: sandbox, env, encoding: 'utf8' });
+    const empty = shellRun(shell, ['-c', emptyLine], { cwd: sandbox, env, encoding: 'utf8' });
     check(`P9g ${shell}: an empty slice runs no diff`, emptyLine !== xargsLine && empty.status === 0 && empty.stdout === '', [`exit ${empty.status}`, `bytes ${(empty.stdout || '').length}`]);
     const globLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/glob.paths"');
-    const glob = spawnSync(shell, ['-c', globLine], { cwd: sandbox, env, encoding: 'utf8' });
+    const glob = shellRun(shell, ['-c', globLine], { cwd: sandbox, env, encoding: 'utf8' });
     const globFiles = (glob.stdout || '').split('\n').filter((line) => line.startsWith('diff --git '));
     check(`P9p ${shell}: a slice path holding glob characters reads only that file`, globLine !== xargsLine && glob.status === 0 && globFiles.join('\n') === 'diff --git a/src/H[u]nks.java b/src/H[u]nks.java', [`exit ${glob.status}`, ...globFiles]);
+    const magicLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/magic.paths"');
+    const magic = shellRun(shell, ['-c', magicLine], { cwd: sandbox, env, encoding: 'utf8' });
+    const magicFiles = (magic.stdout || '').split('\n').filter((line) => line.startsWith('diff --git '));
+    check(`P9r ${shell}: a slice path holding pathspec magic reads as a plain path`, magicLine !== xargsLine && magic.status === 0 && magicFiles.join('\n') === 'diff --git a/:!src b/:!src\ndiff --git a/src/Hunks.java b/src/Hunks.java', [`exit ${magic.status}`, ...magicFiles]);
     const message = [
       '{"role":"security","summary":"uses `touch PWNED_TICK` and $(touch PWNED_SUB) and ${HOME}",',
       ' "inline_findings":[{"body":"a quote \' and \\" and a \\\\ backslash"}]}',
@@ -446,7 +457,7 @@ try {
       .replace('<the final message, unchanged>', () => message);
     const target = path.join(workdir, 'security.json');
     fs.rmSync(target, { force: true });
-    const write = spawnSync(shell, ['-c', filled], { cwd: sandbox, env, encoding: 'utf8' });
+    const write = shellRun(shell, ['-c', filled], { cwd: sandbox, env, encoding: 'utf8' });
     const written = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null;
     const ranWrite = planted(['PWNED_TICK', 'PWNED_SUB']);
     check(`P9h ${shell}: the safe-write recipe stores a hostile final message unchanged`, write.status === 0 && written === `${message}\n` && ranWrite.length === 0, [`exit ${write.status}`, written === null ? 'no file written' : '', ranWrite.length ? 'the message ran a command' : '']);
