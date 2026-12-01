@@ -140,6 +140,12 @@ pins('P8b Reading the PR safely', between(skillFile, '**Reading the PR safely.**
   'in_slice "$old" || in_slice "$new"',
   'git -C "$WORKTREE" cat-file -e "$SHA:$p" 2>/dev/null || continue',
   'the `--context` documents are the one exception',
+  'is_bin() {',
+  ': >| "$WORKDIR/backend-idiom.binary"',
+  '-- < "$WORKDIR/backend-idiom.text"',
+  'is_bin "$p" && continue',
+  'Name each binary path of the slice in the prompt as binary and unchecked',
+  "grep --text --no-color -n -e '<pattern>'",
 ]);
 pins('P8c Phase B packet', between(skillFile, '### Phase B — Reviewer Spawn', '### Phase C — Collect + Debate'), [
   'returns its JSON as its final message, the only text of a subagent the parent receives',
@@ -161,6 +167,10 @@ pins('P8c Phase B packet', between(skillFile, '### Phase B — Reviewer Spawn', 
   'so name them as unchecked in your report',
   "read with the recipe's pinned diff options",
   'cut from `$WORKDIR/tree.paths` when the PR does not change it',
+  "find \"$ROOT/.\" -path '*/./.git' -type d -prune",
+  '--git-path config.worktree',
+  '|| rc=1; done && [ "$rc" = 0 ]',
+  'the rest of the top-level git directory, the worktree and the mark go unchecked',
 ]);
 pins('P8d Phase C step 1', between(skillFile, '### Phase C — Collect + Debate', '2. Normalize'), [
   "Write your copy of each reviewer's final message to `$WORKDIR/<role>.json`",
@@ -179,6 +189,8 @@ pins('P8e Phase D anchors and preview', between(skillFile, '### Phase D', '### P
   "with a renamed file's old path in the same read",
   'Move every other finding into the overall body',
   'every inline comment with its path, line and body',
+  'never on a file the recipe names binary or one that GitHub lists without a `patch`',
+  `gh api --paginate "repos/<owner>/<repo>/pulls/<n>/files" --jq '.[] | select(.patch == null) | .filename | @json'`,
 ]);
 pins('P8f Critical Conventions', between(skillFile, '## Critical Conventions', null), [
   'Run every read for the reviewers in the worktree, never in the main repo',
@@ -215,6 +227,10 @@ const forcedFetch = 'git -C "$REPO" fetch origin "+refs/pull/<n>/head:refs/heads
 pins('P8n A.1 force-fetches the head and the base branch', between(skillFile, '**A.1 Scout (read-only) + Worktree Setup:**', '**Critical:**'), [forcedFetch]);
 pins('P8n workflow pattern force-fetches the head and the base branch', between(rule('workflow.md'), '**Pattern:**', 'After `worktree add`:'), [forcedFetch]);
 pins('P8o the commit_id recovery re-fetches the head', read(rule('github-publish.md')), ['Re-run the forced fetch of SKILL.md A.1 step 5']);
+pins('P8p A.1 checks the base branch name', between(skillFile, '**A.1 Scout (read-only) + Worktree Setup:**', '**Critical:**'), [
+  "gh pr view <n> --repo <owner>/<repo> --json baseRefName --jq .baseRefName | LC_ALL=C grep -qx '[A-Za-z0-9._][A-Za-z0-9._/-]*' && echo ok",
+  "The base branch's name is not yours either: type it as <base> below only when",
+]);
 const schema = between(rule('reviewer-personas.md'), '## Shared Output Schema', "## Evidence (the lead's reads)");
 pins('P8i persona schema section', schema, ['Every persona returns, as its final message, one JSON object', 'the lead writes it to `$WORKDIR/<role>.json`']);
 check('P8i the schema section reviewers receive holds no lead-facing read', schema.length > 0 && !['$REPO', 'git -C', 'Useful commands'].some((needle) => schema.includes(needle)));
@@ -223,7 +239,7 @@ pins('P8j persona evidence section', between(rule('reviewer-personas.md'), "## E
   'A persona reads nothing itself',
   'pastes the output into the persona prompt',
   'The **Useful commands** under each persona below are reads of this kind for the lead to run',
-  "git -C \"$WORKTREE\" grep -n -e '<pattern>' \"$SHA\" -- '<pathspec>'",
+  "git -C \"$WORKTREE\" grep --text --no-color -n -e '<pattern>' \"$SHA\" -- '<pathspec>'",
   "take each path from the persona's path list as a quoted variable",
   "Where one diffs a directory, read that directory's changed files as a slice",
   'cat-file -p "$SHA:$p" | wc -l',
@@ -286,6 +302,12 @@ const STALE = [
   '-path "$ROOT/.git" -prune',
   '-path "$WORKTREE"',
   '-path "$G/hooks*"',
+  'find "$ROOT" -name .git -prune',
+  'for d in hooks info config; do',
+  'stops matching once it holds',
+  'every nested `.git`',
+  '-- < "$WORKDIR/backend-idiom.paths"',
+  "grep -n -e '<pattern>'",
 ];
 const skillFiles = [skillFile, ...fs.readdirSync(path.join(skillDir, 'rules')).filter((name) => name.endsWith('.md')).map(rule)];
 const stale = skillFiles.flatMap((file) => STALE.filter((phrase) => flat(read(file)).includes(phrase)).map((phrase) => `${path.basename(file)}: ${phrase}`));
@@ -301,7 +323,7 @@ const writeRecipe = fenced(between(skillFile, "1. Write your copy of each review
 const strayRecipe = fenced(between(skillFile, 'So check for stray writes around every batch', 'Mark the reviewer tasks'));
 const markLine = (strayRecipe.match(/^mkdir -p .*$/m) || [''])[0];
 const scanLines = strayRecipe.split('\n').filter((line) => line !== markLine).join('\n');
-check('P9a the safe-read, safe-write and stray-write recipes are present', recipe.includes('xargs -0 -r') && writeRecipe.includes("<<'ZENSU_TEXT_<hex>'") && markLine !== '' && scanLines.includes('find "$ROOT"') && scanLines.includes('--git-common-dir'));
+check('P9a the safe-read, safe-write and stray-write recipes are present', recipe.includes('xargs -0 -r') && writeRecipe.includes("<<'ZENSU_TEXT_<hex>'") && markLine !== '' && scanLines.includes('find "$ROOT/."') && scanLines.includes('--git-common-dir'));
 
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-team-review-recipes-')));
 try {
@@ -349,6 +371,7 @@ try {
   fs.writeFileSync(path.join(repo, 'src', 'H[u]nks.java'), 'class Glob {}\n');
   fs.writeFileSync(path.join(repo, ':!src'), 'magic\n');
   fs.writeFileSync(path.join(repo, 'src', 'Hidden.java'), 'class Hidden {}\n');
+  fs.writeFileSync(path.join(repo, 'src', 'Blob.java'), Buffer.from([0x63, 0x00, 0x42, 0x4c, 0x4f, 0x42, 0x0a]));
   git('add', '-A');
   git('commit', '-q', '-m', 'pr');
   const sha = git('rev-parse', 'HEAD');
@@ -366,7 +389,7 @@ try {
     ['color.ui', 'always'],
     ['color.diff', 'always'],
   ]) git('config', key, value);
-  fs.writeFileSync(path.join(workdir, 'backend-idiom.full'), [oddName, 'docs-setup.md', 'src/new/Moved.java', 'src/new/Delim.java', 'src/old/Moved.java'].map((p) => `${p}\0`).join(''));
+  fs.writeFileSync(path.join(workdir, 'backend-idiom.full'), [oddName, 'docs-setup.md', 'src/new/Moved.java', 'src/new/Delim.java', 'src/old/Moved.java', 'src/Blob.java'].map((p) => `${p}\0`).join(''));
   fs.writeFileSync(path.join(workdir, 'empty.paths'), '');
   fs.writeFileSync(path.join(workdir, 'glob.paths'), 'src/H[u]nks.java\0');
   fs.writeFileSync(path.join(workdir, 'magic.paths'), 'src/Hunks.java\0:!src\0');
@@ -374,7 +397,7 @@ try {
   const planted = (names) => names.filter((name) => [sandbox, repo, workdir].some((dir) => fs.existsSync(path.join(dir, name))));
   const shellRun = (shell, args, options) => spawnSync(shell, shell === 'zsh' ? ['-f', ...args] : args, options);
   const headsOf = (text, file) => (text.split(/^(?=diff --git )/m).find((part) => part.startsWith(`diff --git a/${file} b/${file}\n`)) || '').split('\n').filter((line) => line.startsWith('@@ ')).map((line) => line.slice(0, line.indexOf(' @@') + 3));
-  const strayScan = (shell, prefix, id, what) => {
+  const strayScan = (shell, prefix, id, what, failId) => {
     const base = fs.mkdtempSync(path.join(sandbox, prefix));
     const root = path.join(base, 'root');
     const work = path.join(base, 'work');
@@ -387,6 +410,11 @@ try {
     rootGit('add', 'tracked.txt', 'docs/old.md', '.gitignore');
     rootGit('commit', '-q', '-m', 'base');
     fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
+    fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true });
+    const nested = path.join(root, 'vendor', 'lib');
+    fs.mkdirSync(nested, { recursive: true });
+    spawnSync('git', ['-C', nested, 'init', '-q'], { env: gitEnv });
+    fs.mkdirSync(path.join(nested, '.git', 'hooks'), { recursive: true });
     fs.appendFileSync(path.join(root, 'tracked.txt'), 'dirty\n');
     const strayEnv = { ...gitEnv, ROOT: root, WORKDIR: work, WORKTREE: path.join(work, 'wt') };
     const mark = shellRun(shell, ['-c', markLine], { cwd: base, env: strayEnv, encoding: 'utf8' });
@@ -405,22 +433,38 @@ try {
     fs.writeFileSync(path.join(work, 'wt', 'file.txt'), 'changed\n');
     fs.writeFileSync(path.join(root, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\n');
     fs.writeFileSync(path.join(root, '.git', 'FETCH_HEAD'), 'noise\n');
+    fs.appendFileSync(path.join(root, '.git', 'config'), '[zensu]\n\tprobe = 1\n');
+    fs.writeFileSync(path.join(root, '.git', 'info', 'attributes'), '# probe\n');
+    fs.writeFileSync(path.join(root, '.git', 'config.worktree'), '[zensu]\n\tprobe = 2\n');
+    fs.writeFileSync(path.join(nested, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\n');
     const scan = shellRun(shell, ['-c', scanLines], { cwd: base, env: strayEnv, encoding: 'utf8' });
-    const printed = (scan.stdout || '').split('\n').filter(Boolean);
-    const want = ['tracked.txt', 'build/new.log', 'scratch/b.txt', 'docs', '.git/hooks/post-checkout'].map((p) => path.join(root, p)).concat(path.join(work, 'changed.paths'));
+    const printed = (scan.stdout || '').split('\n').filter(Boolean).map((p) => path.normalize(p));
+    const want = ['tracked.txt', 'build/new.log', 'scratch/b.txt', 'docs', '.git/hooks/post-checkout', '.git/config', '.git/info/attributes', '.git/config.worktree', 'vendor/lib/.git/hooks/pre-commit'].map((p) => path.join(root, p)).concat(path.join(work, 'changed.paths'));
     const missing = want.filter((p) => !printed.includes(p));
     const gitDir = path.join(root, '.git');
-    const scanned = ['hooks', 'info', 'config'].map((name) => path.join(gitDir, name));
+    const scanned = ['hooks', 'info', 'config', 'config.worktree'].map((name) => path.join(gitDir, name));
     const unscannedGit = (p) => (p === gitDir || p.startsWith(gitDir + path.sep)) && !scanned.some((dir) => p === dir || p.startsWith(dir + path.sep));
-    const extra = printed.filter((p) => p === work || p.startsWith(path.join(work, 'wt')) || p.startsWith(path.join(work, 'mark')) || unscannedGit(p));
+    const quiet = ['build/keep.log', 'scratch/a.txt', '.gitignore', 'vendor/lib/.git/HEAD'].map((p) => path.join(root, p));
+    const extra = printed.filter((p) => p === work || p.startsWith(path.join(work, 'wt')) || p.startsWith(path.join(work, 'mark')) || unscannedGit(p) || quiet.includes(p));
     check(`${id} ${shell}: ${what}`, mark.status === 0 && scan.status === 0 && missing.length === 0 && extra.length === 0, [`mark exit ${mark.status}, scan exit ${scan.status}`, ...missing.map((p) => `missing: ${p}`), ...extra.map((p) => `extra: ${p}`)]);
+    if (!failId) return;
+    if (process.getuid && process.getuid() === 0) {
+      console.log(`  SKIP  ${failId} ${shell}: root reads every directory, so no find fails here`);
+      return;
+    }
+    const locked = path.join(gitDir, 'hooks', 'locked');
+    fs.mkdirSync(locked);
+    fs.chmodSync(locked, 0o000);
+    const failed = shellRun(shell, ['-c', scanLines], { cwd: base, env: strayEnv, encoding: 'utf8' });
+    fs.chmodSync(locked, 0o700);
+    check(`${failId} ${shell}: a find that fails inside the git-directory loop fails the scan`, failed.status !== 0, [`scan exit ${failed.status}`]);
   };
   const shells = ['bash'];
   if (spawnSync('zsh', ['-f', '-c', 'exit 0']).status === 0) shells.push('zsh');
   else if (process.platform === 'darwin') check('P9 zsh is available on macOS', false, ['macOS ships zsh, so the zsh legs must run here']);
   else console.log('  SKIP  P9 zsh is not installed, so the recipes run under bash only');
   for (const shell of shells) {
-    strayScan(shell, 'stray-', 'P9m', 'the stray-write scan sees re-edited, ignored, nested untracked and removed files and a new git hook, and no other git-directory write');
+    strayScan(shell, 'stray-', 'P9m', "the stray-write scan reports every batch write, git hooks, config and a nested repository's hook included, and no unchanged or unscanned path", 'P9w');
     strayScan(shell, 'stray-[x]-', 'P9s', 'the stray-write scan reports the same writes under a path that holds [x]');
     const run = shellRun(shell, ['-c', recipe], { cwd: sandbox, env, encoding: 'utf8' });
     const out = run.stdout || '';
@@ -444,21 +488,34 @@ try {
     check(`P9q ${shell}: a repository diff.interHunkContext fuses no hunks`, hunkHeads.join(' ') === '@@ -2,7 +2,7 @@ @@ -17,7 +17,7 @@', hunkHeads);
     const hiddenHeads = headsOf(out, 'src/Hidden.java');
     check(`P9t ${shell}: a PR-supplied -diff attribute hides no hunk`, hiddenHeads.join(' ') === '@@ -0,0 +1 @@' && out.includes('\n+class Hidden {}\n') && !out.includes('Binary files'), hiddenHeads);
+    const binFile = path.join(workdir, 'backend-idiom.binary');
+    const binary = fs.existsSync(binFile) ? fs.readFileSync(binFile, 'utf8') : null;
+    check(`P9x ${shell}: a binary file in a slice is named, never read as text`, binary === 'src/Blob.java\0' && !out.includes('src/Blob.java') && !out.includes(String.fromCharCode(0)), [`binary list ${JSON.stringify(binary)}`]);
     const xargsLine = (recipe.match(/^xargs -0 -r .*$/m) || [''])[0];
-    const emptyLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/empty.paths"');
+    const emptyLine = xargsLine.replace('"$WORKDIR/backend-idiom.text"', () => '"$WORKDIR/empty.paths"');
     const empty = shellRun(shell, ['-c', emptyLine], { cwd: sandbox, env, encoding: 'utf8' });
     check(`P9g ${shell}: an empty slice runs no diff`, emptyLine !== xargsLine && empty.status === 0 && empty.stdout === '', [`exit ${empty.status}`, `bytes ${(empty.stdout || '').length}`]);
-    const globLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/glob.paths"');
+    const globLine = xargsLine.replace('"$WORKDIR/backend-idiom.text"', () => '"$WORKDIR/glob.paths"');
     const glob = shellRun(shell, ['-c', globLine], { cwd: sandbox, env, encoding: 'utf8' });
     const globFiles = (glob.stdout || '').split('\n').filter((line) => line.startsWith('diff --git '));
     check(`P9p ${shell}: a slice path holding glob characters reads only that file`, globLine !== xargsLine && glob.status === 0 && globFiles.join('\n') === 'diff --git a/src/H[u]nks.java b/src/H[u]nks.java', [`exit ${glob.status}`, ...globFiles]);
-    const magicLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/magic.paths"');
+    const magicLine = xargsLine.replace('"$WORKDIR/backend-idiom.text"', () => '"$WORKDIR/magic.paths"');
     const magic = shellRun(shell, ['-c', magicLine], { cwd: sandbox, env, encoding: 'utf8' });
     const magicFiles = (magic.stdout || '').split('\n').filter((line) => line.startsWith('diff --git '));
     check(`P9r ${shell}: a slice path holding pathspec magic reads as a plain path`, magicLine !== xargsLine && magic.status === 0 && magicFiles.join('\n') === 'diff --git a/:!src b/:!src\ndiff --git a/src/Hunks.java b/src/Hunks.java', [`exit ${magic.status}`, ...magicFiles]);
     const opts = shellRun(shell, ['-c', xargsLine], { cwd: sandbox, env: { ...env, GIT_DIFF_OPTS: '--unified=10' }, encoding: 'utf8' });
     const optsHeads = headsOf(opts.stdout || '', 'src/Hunks.java');
     check(`P9u ${shell}: an inherited GIT_DIFF_OPTS widens no hunk`, opts.status === 0 && optsHeads.join(' ') === '@@ -2,7 +2,7 @@ @@ -17,7 +17,7 @@', [`exit ${opts.status}`, ...optsHeads]);
+    const searchLine = (read(skillFile).match(/Search with `(git -C "\$WORKTREE" grep [^`]*)`/) || ['', ''])[1];
+    const searchCmd = searchLine.replace("'<pattern>'", () => "'class Hidden'").replace("'<pathspec>'", () => "'src/Hidden.java'");
+    const search = shellRun(shell, ['-c', searchCmd], { cwd: sandbox, env, encoding: 'utf8' });
+    check(`P9v ${shell}: the search read shows the matching line of a file the PR marks -diff`, searchLine !== '' && search.status === 0 && (search.stdout || '').includes(`${sha}:src/Hidden.java:1:class Hidden {}`) && !(search.stdout || '').includes('Binary file'), [`exit ${search.status}`, (search.stdout || '').slice(0, 200)]);
+    const baseCheck = (read(skillFile).match(/--jq \.baseRefName \| (.+)$/m) || ['', ''])[1];
+    const baseOk = (name) => (shellRun(shell, ['-c', `printf '%s\\n' "$BASE_NAME" | ${baseCheck}`], { cwd: sandbox, env: { ...env, BASE_NAME: name }, encoding: 'utf8' }).stdout || '') === 'ok\n';
+    const plainNames = ['main', 'release/1.2', 'feature_x-2.0'];
+    const hostileNames = ['x";touch${IFS}PWNED_BASE;#', '-x', 'a b', '$(touch PWNED_BASE)', "a'b"];
+    const misjudged = [...plainNames.filter((name) => !baseOk(name)), ...hostileNames.filter((name) => baseOk(name))];
+    check(`P9y ${shell}: the base-name check passes plain branch names and refuses shell syntax`, baseCheck !== '' && misjudged.length === 0 && planted(['PWNED_BASE']).length === 0, misjudged.map((name) => `misjudged: ${name}`));
     const message = [
       '{"role":"security","summary":"uses `touch PWNED_TICK` and $(touch PWNED_SUB) and ${HOME}",',
       ' "inline_findings":[{"body":"a quote \' and \\" and a \\\\ backslash"}]}',
