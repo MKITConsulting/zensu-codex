@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "codexVersion": "0.166.0",
-  "measuredOn": "2026-11-26",
+  "measuredOn": "2026-11-30",
   "conditions": {
     "classicModel": "probe-model",
     "codeModeModel": "gpt-6-sol",
@@ -29,6 +29,27 @@
       "roles-classic": [
         "agents.config-role.description=\"Probe role config-role.\"",
         "agents.config-role.config_file=\"<path>\""
+      ],
+      "roles-untrusted-project": [
+        "the project is marked untrusted"
+      ],
+      "roles-no-trust-entry": [
+        "the project has no trust entry"
+      ],
+      "project-roles-untrusted": [
+        "the project is marked untrusted"
+      ],
+      "project-roles-parent": [
+        "the project is a subdirectory of the scenario directory"
+      ],
+      "project-roles-parent-git": [
+        "the project is a subdirectory of the scenario directory",
+        "the scenario directory is a git repository"
+      ],
+      "project-roles-parent-git-untrusted": [
+        "the project is a subdirectory of the scenario directory",
+        "the scenario directory is a git repository",
+        "the project is trusted, the scenario directory is marked untrusted"
       ],
       "permission-request": [
         "approval_policy=\"on-request\"",
@@ -74,6 +95,7 @@
     },
     "modelProvider": "local Responses-API mock",
     "network": "HTTP(S) and ALL proxy variables point at a closed loopback port with loopback exempt; clients that ignore them are not isolated",
+    "projectTrust": "every scenario directory and project has trust_level = \"trusted\" in config.toml unless a scenario override says otherwise",
     "execHookTrust": "bypassed with --dangerously-bypass-hook-trust unless a scenario override says otherwise",
     "appServerHookTrust": "measured, then granted through config/batchWrite",
     "launcher": "npm package"
@@ -459,10 +481,18 @@
       ],
       "sameNameWinner": "project",
       "untrustedProject": {
+        "listsProjectRole": false,
+        "spawnsProjectRole": false,
+        "projectInstructionsApplied": false,
+        "sameNameWinner": "codex-home",
+        "trustAfterRun": "untrusted"
+      },
+      "projectWithoutTrustEntry": {
         "listsProjectRole": true,
         "spawnsProjectRole": true,
         "projectInstructionsApplied": true,
-        "sameNameWinner": "project"
+        "sameNameWinner": "project",
+        "trustAfterRun": "trusted"
       },
       "sandbox": {
         "parentDangerFullAccess": {
@@ -1589,6 +1619,154 @@
         "spawnTakesForkTurns": false,
         "listAgentsOffered": false,
         "spawnChildHistory": "fresh"
+      }
+    },
+    "projectRoles": {
+      "mainThreadSpawn": {
+        "classic": {
+          "toolNames": [
+            "spawn_agent"
+          ],
+          "payloadAgentFields": [],
+          "requestedRoleIn": "tool_input.agent_type",
+          "requestedRoles": [
+            "config-role",
+            "home-role",
+            "probe-role",
+            "project-role",
+            "twin-role"
+          ]
+        },
+        "codeMode": {
+          "toolNames": [
+            "collaborationspawn_agent"
+          ],
+          "payloadAgentFields": [],
+          "requestedRoleIn": "tool_input.agent_type",
+          "requestedRoles": [
+            "config-role",
+            "home-role",
+            "probe-role",
+            "project-role",
+            "twin-role"
+          ]
+        }
+      },
+      "trustedProject": {
+        "fieldName": {
+          "accepted": true,
+          "agentType": "field-a",
+          "instructions": "own"
+        },
+        "fileStem": {
+          "accepted": false,
+          "refusal": "unknown agent_type '<agent_type>'"
+        },
+        "withoutName": {
+          "accepted": false,
+          "refusal": "unknown agent_type '<agent_type>'"
+        },
+        "subdirectory": {
+          "accepted": true,
+          "agentType": "nested-role",
+          "instructions": "own"
+        },
+        "configTable": {
+          "accepted": true,
+          "agentType": "table-role",
+          "instructions": "own"
+        },
+        "defaultOmitted": {
+          "accepted": true,
+          "agentType": "default",
+          "instructions": "own"
+        },
+        "defaultExplicit": {
+          "accepted": true,
+          "agentType": "default",
+          "instructions": "own"
+        }
+      },
+      "untrustedProject": {
+        "fieldName": {
+          "accepted": false,
+          "refusal": "unknown agent_type '<agent_type>'"
+        },
+        "fileStem": {
+          "accepted": false,
+          "refusal": "unknown agent_type '<agent_type>'"
+        },
+        "withoutName": {
+          "accepted": false,
+          "refusal": "unknown agent_type '<agent_type>'"
+        },
+        "subdirectory": {
+          "accepted": false,
+          "refusal": "unknown agent_type '<agent_type>'"
+        },
+        "configTable": {
+          "accepted": false,
+          "refusal": "unknown agent_type '<agent_type>'"
+        },
+        "defaultOmitted": {
+          "accepted": true,
+          "agentType": "default",
+          "instructions": "none"
+        },
+        "defaultExplicit": {
+          "accepted": true,
+          "agentType": "default",
+          "instructions": "none"
+        }
+      },
+      "parentDirectory": {
+        "notARepository": {
+          "projectControl": {
+            "accepted": true,
+            "agentType": "child-role",
+            "instructions": "own"
+          },
+          "parentAgentsDirectory": {
+            "accepted": false,
+            "refusal": "unknown agent_type '<agent_type>'"
+          },
+          "parentConfigTable": {
+            "accepted": false,
+            "refusal": "unknown agent_type '<agent_type>'"
+          }
+        },
+        "trustedRepositoryRoot": {
+          "projectControl": {
+            "accepted": true,
+            "agentType": "child-role",
+            "instructions": "own"
+          },
+          "parentAgentsDirectory": {
+            "accepted": true,
+            "agentType": "parent-role",
+            "instructions": "own"
+          },
+          "parentConfigTable": {
+            "accepted": true,
+            "agentType": "parent-table-role",
+            "instructions": "own"
+          }
+        },
+        "untrustedRepositoryRoot": {
+          "projectControl": {
+            "accepted": true,
+            "agentType": "child-role",
+            "instructions": "own"
+          },
+          "parentAgentsDirectory": {
+            "accepted": false,
+            "refusal": "unknown agent_type '<agent_type>'"
+          },
+          "parentConfigTable": {
+            "accepted": false,
+            "refusal": "unknown agent_type '<agent_type>'"
+          }
+        }
       }
     }
   },
