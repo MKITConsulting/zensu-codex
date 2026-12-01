@@ -131,7 +131,7 @@ pins('P8b Reading the PR safely', between(skillFile, '**Reading the PR safely.**
   'Read file text only from the object store at `$SHA`',
   'git -C "$WORKTREE" diff -z --name-status -M "origin/<base>...$SHA"',
   'R*|C*)',
-  'git --no-pager --literal-pathspecs -C "$WORKTREE" diff --no-ext-diff --no-textconv --no-color -U3 --inter-hunk-context=0 -M',
+  'env -u GIT_DIFF_OPTS git --no-pager --literal-pathspecs -C "$WORKTREE" diff --no-ext-diff --no-textconv --no-color --text -U3 --inter-hunk-context=0 -M',
   `git -C "$WORKTREE" cat-file -p "$SHA:$p" | awk '{ printf "%6d\\t%s\\n", NR, $0 }'`,
   'git -C "$WORKTREE" ls-tree -r -z --name-only "$SHA" >| "$WORKDIR/tree.paths"',
   '|| { echo "diff against origin/<base> failed',
@@ -282,6 +282,10 @@ const STALE = [
   'git status --porcelain',
   'fetch origin pull/<n>/head:pr-<n>-review',
   'Re-fetch SHA right before the publish step',
+  'xargs -0 -r git --no-pager',
+  '-path "$ROOT/.git" -prune',
+  '-path "$WORKTREE"',
+  '-path "$G/hooks*"',
 ];
 const skillFiles = [skillFile, ...fs.readdirSync(path.join(skillDir, 'rules')).filter((name) => name.endsWith('.md')).map(rule)];
 const stale = skillFiles.flatMap((file) => STALE.filter((phrase) => flat(read(file)).includes(phrase)).map((phrase) => `${path.basename(file)}: ${phrase}`));
@@ -338,12 +342,13 @@ try {
   fs.writeFileSync(path.join(repo, oddName), 'class Foo {}\n');
   fs.symlinkSync(secret, path.join(repo, 'docs-setup.md'));
   fs.writeFileSync(path.join(repo, 'src', 'new', 'Delim.java'), 'first\n\\:\\:\\:\nthird\n\\:\nfifth\n');
-  fs.writeFileSync(path.join(repo, '.gitattributes'), '*.java diff=fixture\n');
+  fs.writeFileSync(path.join(repo, '.gitattributes'), '*.java diff=fixture\nsrc/Hidden.java -diff\n');
   git('mv', 'docs/Guide.md', 'src/new/Guide.java');
   fs.appendFileSync(path.join(repo, 'src', 'new', 'Guide.java'), 'moved\n');
   fs.writeFileSync(path.join(repo, 'src', 'Hunks.java'), Array.from({ length: 30 }, (_, i) => (i === 4 || i === 19 ? `hunk ${i + 1} changed` : `hunk ${i + 1}`)).join('\n') + '\n');
   fs.writeFileSync(path.join(repo, 'src', 'H[u]nks.java'), 'class Glob {}\n');
   fs.writeFileSync(path.join(repo, ':!src'), 'magic\n');
+  fs.writeFileSync(path.join(repo, 'src', 'Hidden.java'), 'class Hidden {}\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'pr');
   const sha = git('rev-parse', 'HEAD');
@@ -368,8 +373,9 @@ try {
   const env = { ...gitEnv, WORKTREE: repo, WORKDIR: workdir, SHA: sha };
   const planted = (names) => names.filter((name) => [sandbox, repo, workdir].some((dir) => fs.existsSync(path.join(dir, name))));
   const shellRun = (shell, args, options) => spawnSync(shell, shell === 'zsh' ? ['-f', ...args] : args, options);
-  const strayScan = (shell) => {
-    const base = fs.mkdtempSync(path.join(sandbox, 'stray-'));
+  const headsOf = (text, file) => (text.split(/^(?=diff --git )/m).find((part) => part.startsWith(`diff --git a/${file} b/${file}\n`)) || '').split('\n').filter((line) => line.startsWith('@@ ')).map((line) => line.slice(0, line.indexOf(' @@') + 3));
+  const strayScan = (shell, prefix, id, what) => {
+    const base = fs.mkdtempSync(path.join(sandbox, prefix));
     const root = path.join(base, 'root');
     const work = path.join(base, 'work');
     for (const dir of [path.join(root, 'docs'), path.join(root, 'build'), path.join(root, 'scratch'), path.join(work, 'wt')]) fs.mkdirSync(dir, { recursive: true });
@@ -398,19 +404,24 @@ try {
     fs.writeFileSync(path.join(work, 'changed.paths'), 'y\0');
     fs.writeFileSync(path.join(work, 'wt', 'file.txt'), 'changed\n');
     fs.writeFileSync(path.join(root, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\n');
+    fs.writeFileSync(path.join(root, '.git', 'FETCH_HEAD'), 'noise\n');
     const scan = shellRun(shell, ['-c', scanLines], { cwd: base, env: strayEnv, encoding: 'utf8' });
     const printed = (scan.stdout || '').split('\n').filter(Boolean);
     const want = ['tracked.txt', 'build/new.log', 'scratch/b.txt', 'docs', '.git/hooks/post-checkout'].map((p) => path.join(root, p)).concat(path.join(work, 'changed.paths'));
     const missing = want.filter((p) => !printed.includes(p));
-    const extra = printed.filter((p) => p === work || p.startsWith(path.join(work, 'wt')) || p.startsWith(path.join(work, 'mark')));
-    check(`P9m ${shell}: the stray-write scan sees re-edited, ignored, nested untracked and removed files and a new git hook`, mark.status === 0 && scan.status === 0 && missing.length === 0 && extra.length === 0, [`mark exit ${mark.status}, scan exit ${scan.status}`, ...missing.map((p) => `missing: ${p}`), ...extra.map((p) => `extra: ${p}`)]);
+    const gitDir = path.join(root, '.git');
+    const scanned = ['hooks', 'info', 'config'].map((name) => path.join(gitDir, name));
+    const unscannedGit = (p) => (p === gitDir || p.startsWith(gitDir + path.sep)) && !scanned.some((dir) => p === dir || p.startsWith(dir + path.sep));
+    const extra = printed.filter((p) => p === work || p.startsWith(path.join(work, 'wt')) || p.startsWith(path.join(work, 'mark')) || unscannedGit(p));
+    check(`${id} ${shell}: ${what}`, mark.status === 0 && scan.status === 0 && missing.length === 0 && extra.length === 0, [`mark exit ${mark.status}, scan exit ${scan.status}`, ...missing.map((p) => `missing: ${p}`), ...extra.map((p) => `extra: ${p}`)]);
   };
   const shells = ['bash'];
   if (spawnSync('zsh', ['-f', '-c', 'exit 0']).status === 0) shells.push('zsh');
   else if (process.platform === 'darwin') check('P9 zsh is available on macOS', false, ['macOS ships zsh, so the zsh legs must run here']);
   else console.log('  SKIP  P9 zsh is not installed, so the recipes run under bash only');
   for (const shell of shells) {
-    strayScan(shell);
+    strayScan(shell, 'stray-', 'P9m', 'the stray-write scan sees re-edited, ignored, nested untracked and removed files and a new git hook, and no other git-directory write');
+    strayScan(shell, 'stray-[x]-', 'P9s', 'the stray-write scan reports the same writes under a path that holds [x]');
     const run = shellRun(shell, ['-c', recipe], { cwd: sandbox, env, encoding: 'utf8' });
     const out = run.stdout || '';
     const ran = planted(['PWNED']);
@@ -429,9 +440,10 @@ try {
     check(`P9l ${shell}: a missing base ref stops the recipe`, gone.status !== 0 && (gone.stdout || '').includes('diff against origin/gone failed'));
     check(`P9n ${shell}: a rename whose new path alone matches the slice keeps its old path`, out.includes('rename from docs/Guide.md') && out.includes('rename to src/new/Guide.java'));
     check(`P9o ${shell}: a path with no text at the head is skipped in the full-text loop`, !out.includes('=== src/old/Moved.java') && out.includes('=== src/new/Moved.java'));
-    const hunkFile = out.split(/^(?=diff --git )/m).find((part) => part.startsWith('diff --git a/src/Hunks.java b/src/Hunks.java\n')) || '';
-    const hunkHeads = hunkFile.split('\n').filter((line) => line.startsWith('@@ ')).map((line) => line.slice(0, line.indexOf(' @@') + 3));
+    const hunkHeads = headsOf(out, 'src/Hunks.java');
     check(`P9q ${shell}: a repository diff.interHunkContext fuses no hunks`, hunkHeads.join(' ') === '@@ -2,7 +2,7 @@ @@ -17,7 +17,7 @@', hunkHeads);
+    const hiddenHeads = headsOf(out, 'src/Hidden.java');
+    check(`P9t ${shell}: a PR-supplied -diff attribute hides no hunk`, hiddenHeads.join(' ') === '@@ -0,0 +1 @@' && out.includes('\n+class Hidden {}\n') && !out.includes('Binary files'), hiddenHeads);
     const xargsLine = (recipe.match(/^xargs -0 -r .*$/m) || [''])[0];
     const emptyLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/empty.paths"');
     const empty = shellRun(shell, ['-c', emptyLine], { cwd: sandbox, env, encoding: 'utf8' });
@@ -444,6 +456,9 @@ try {
     const magic = shellRun(shell, ['-c', magicLine], { cwd: sandbox, env, encoding: 'utf8' });
     const magicFiles = (magic.stdout || '').split('\n').filter((line) => line.startsWith('diff --git '));
     check(`P9r ${shell}: a slice path holding pathspec magic reads as a plain path`, magicLine !== xargsLine && magic.status === 0 && magicFiles.join('\n') === 'diff --git a/:!src b/:!src\ndiff --git a/src/Hunks.java b/src/Hunks.java', [`exit ${magic.status}`, ...magicFiles]);
+    const opts = shellRun(shell, ['-c', xargsLine], { cwd: sandbox, env: { ...env, GIT_DIFF_OPTS: '--unified=10' }, encoding: 'utf8' });
+    const optsHeads = headsOf(opts.stdout || '', 'src/Hunks.java');
+    check(`P9u ${shell}: an inherited GIT_DIFF_OPTS widens no hunk`, opts.status === 0 && optsHeads.join(' ') === '@@ -2,7 +2,7 @@ @@ -17,7 +17,7 @@', [`exit ${opts.status}`, ...optsHeads]);
     const message = [
       '{"role":"security","summary":"uses `touch PWNED_TICK` and $(touch PWNED_SUB) and ${HOME}",',
       ' "inline_findings":[{"body":"a quote \' and \\" and a \\\\ backslash"}]}',

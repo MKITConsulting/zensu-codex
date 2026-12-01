@@ -110,8 +110,8 @@ while IFS= read -r -d '' st; do
 done < "$WORKDIR/changed.status" >| "$WORKDIR/backend-idiom.paths"
 
 # Its hunks with their @@ headers; -r skips git for an empty slice, which would diff every file,
-# and the pinned options keep an external diff tool, a wider context, color or a textconv filter out
-xargs -0 -r git --no-pager --literal-pathspecs -C "$WORKTREE" diff --no-ext-diff --no-textconv --no-color -U3 --inter-hunk-context=0 -M "origin/<base>...$SHA" -- < "$WORKDIR/backend-idiom.paths"
+# and env -u and the pinned options keep GIT_DIFF_OPTS, an external diff tool, a wider context, color, a textconv filter or a diff attribute out
+xargs -0 -r env -u GIT_DIFF_OPTS git --no-pager --literal-pathspecs -C "$WORKTREE" diff --no-ext-diff --no-textconv --no-color --text -U3 --inter-hunk-context=0 -M "origin/<base>...$SHA" -- < "$WORKDIR/backend-idiom.paths"
 
 # Numbered full text of the files in a sub-slice you cut the same way, skipping a path with no
 # text at $SHA (a deleted file, a rename's old path); awk numbers every line,
@@ -173,13 +173,13 @@ The reviewers are read-only by instruction only, which code mode does not yet en
 
 ```bash
 mkdir -p "$WORKDIR/mark" && touch "$WORKDIR/mark/batch"
-find "$ROOT" -path "$ROOT/.git" -prune -o -newer "$WORKDIR/mark/batch" -print
-find "$WORKDIR" \( -path "$WORKTREE" -o -path "$WORKDIR/mark" \) -prune -o -newer "$WORKDIR/mark/batch" -print
+find "$ROOT" -name .git -prune -o -newer "$WORKDIR/mark/batch" -print
+find "$WORKDIR" \( -name wt -o -name mark \) -prune -o -newer "$WORKDIR/mark/batch" -print
 G="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)" &&
-  find "$G" -path "$G/objects" -prune -o \( -path "$G/hooks*" -o -path "$G/info*" -o -path "$G/config" \) -newer "$WORKDIR/mark/batch" -print
+  for d in hooks info config; do [ ! -e "$G/$d" ] || find "$G/$d" -newer "$WORKDIR/mark/batch" -print; done
 ```
 
-A file they print was written during the batch, ignored and untracked files included, and a directory they print gained or lost an entry. Stop and report every printed path to the user instead of reverting it, and say that the user's own edits in `$REPO` show up too. The last line checks the git directory's hooks, info and config, where a write runs code on the user's next git command. When a line fails, report that its part of the check could not run, never that nothing changed; outside a git repository the last line fails. The check covers only these paths: the rest of the git directory, the worktree and the mark go unchecked, so name them as unchecked in your report.
+A file they print was written during the batch, ignored and untracked files included, and a directory they print gained or lost an entry. Stop and report every printed path to the user instead of reverting it, and say that the user's own edits in `$REPO` show up too. The last line checks the git directory's hooks, info and config, where a write runs code on the user's next git command. When a line fails, report that its part of the check could not run, never that nothing changed; outside a git repository the last line fails. The check covers only these paths: the rest of the git directory, every nested `.git`, the worktree and the mark go unchecked, so name them as unchecked in your report. Every line takes its paths as find start points and prunes by name only, because a path in a `-path` pattern stops matching once it holds `[`, `]`, `*` or `?`.
 
 Mark the reviewer tasks `in_progress` as the batch starts.
 
