@@ -137,11 +137,13 @@ pins('P8b Reading the PR safely', between(skillFile, '**Reading the PR safely.**
   '|| { echo "diff against origin/<base> failed',
   'with `case` patterns you build from letters, digits',
   'Stop when `$WORKDIR/changed.paths` comes out empty',
+  'in_slice "$old" || in_slice "$new"',
+  'git -C "$WORKTREE" cat-file -e "$SHA:$p" 2>/dev/null || continue',
   'the `--context` documents are the one exception',
 ]);
 pins('P8c Phase B packet', between(skillFile, '### Phase B — Reviewer Spawn', '### Phase C — Collect + Debate'), [
   'returns its JSON as its final message, the only text of a subagent the parent receives',
-  "cut by the persona's **Evidence** line",
+  "cut as the recipe cuts one, with renames kept whole, by the persona's **Evidence** line",
   'rather than the trigger that cast it',
   'never paste the whole diff into every prompt',
   'the Shared Output Schema from `rules/reviewer-personas.md`',
@@ -154,7 +156,9 @@ pins('P8c Phase B packet', between(skillFile, '### Phase B — Reviewer Spawn', 
   'check for stray writes around every batch',
   'mkdir -p "$WORKDIR/mark" && touch "$WORKDIR/mark/batch"',
   'Stop and report every printed path to the user instead of reverting it',
-  'When a `find` fails, report that the check could not run, never that nothing changed',
+  'When a line fails, report that its part of the check could not run, never that nothing changed',
+  'G="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"',
+  'so name them as unchecked in your report',
   "read with the recipe's pinned diff options",
   'cut from `$WORKDIR/tree.paths` when the PR does not change it',
 ]);
@@ -172,6 +176,7 @@ pins('P8d Phase C step 1', between(skillFile, '### Phase C — Collect + Debate'
 pins('P8e Phase D anchors and preview', between(skillFile, '### Phase D', '### Phase E'), [
   'Keep a finding inline only when its `line` lies inside a hunk of its file',
   'against the base fetched in A.1 step 5',
+  "with a renamed file's old path in the same read",
   'Move every other finding into the overall body',
   'every inline comment with its path, line and body',
 ]);
@@ -183,7 +188,7 @@ pins('P8f Critical Conventions', between(skillFile, '## Critical Conventions', n
   'the lead writes each one to `$WORKDIR/<role>.json`',
   'Reviewers must never read the worktree or write a file',
   'Codex skips a `modified` hook without notice',
-  'the `find -newer` scan of the project root and `$WORKDIR` around every helper and reviewer batch',
+  "the `find -newer` scan of the project root, its git directory's hooks, info and config, and `$WORKDIR` around every helper and reviewer batch",
 ]);
 pins('P8g workflow Phase B pitfalls', between(rule('workflow.md'), '## Phase B — Spawn Pitfalls', '## Phase C — Debate Strategy'), [
   'Run every persona read in `$WORKTREE`, never in `$REPO`',
@@ -203,10 +208,13 @@ pins('P8h workflow publish, broken JSON, timing and context', read(rule('workflo
   'keep the file as you wrote it',
   'B Packet reads (lead, before the spawn)',
   'fetch that branch before any diff',
+  're-run the forced fetch of SKILL.md A.1 step 5',
   'they stay at the absolute paths SKILL.md resolves before Phase A',
 ]);
-pins('P8n A.1 fetches the base branch', between(skillFile, '**A.1 Scout (read-only) + Worktree Setup:**', '**Critical:**'), ['git -C "$REPO" fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"']);
-pins('P8n workflow pattern fetches the base branch', between(rule('workflow.md'), '**Pattern:**', 'After `worktree add`:'), ['git -C "$REPO" fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"']);
+const forcedFetch = 'git -C "$REPO" fetch origin "+refs/pull/<n>/head:refs/heads/pr-<n>-review" "+refs/heads/<base>:refs/remotes/origin/<base>" || { echo "fetch failed"; exit 1; }';
+pins('P8n A.1 force-fetches the head and the base branch', between(skillFile, '**A.1 Scout (read-only) + Worktree Setup:**', '**Critical:**'), [forcedFetch]);
+pins('P8n workflow pattern force-fetches the head and the base branch', between(rule('workflow.md'), '**Pattern:**', 'After `worktree add`:'), [forcedFetch]);
+pins('P8o the commit_id recovery re-fetches the head', read(rule('github-publish.md')), ['Re-run the forced fetch of SKILL.md A.1 step 5']);
 const schema = between(rule('reviewer-personas.md'), '## Shared Output Schema', "## Evidence (the lead's reads)");
 pins('P8i persona schema section', schema, ['Every persona returns, as its final message, one JSON object', 'the lead writes it to `$WORKDIR/<role>.json`']);
 check('P8i the schema section reviewers receive holds no lead-facing read', schema.length > 0 && !['$REPO', 'git -C', 'Useful commands'].some((needle) => schema.includes(needle)));
@@ -217,6 +225,9 @@ pins('P8j persona evidence section', between(rule('reviewer-personas.md'), "## E
   'The **Useful commands** under each persona below are reads of this kind for the lead to run',
   "git -C \"$WORKTREE\" grep -n -e '<pattern>' \"$SHA\" -- '<pathspec>'",
   "take each path from the persona's path list as a quoted variable",
+  "Where one diffs a directory, read that directory's changed files as a slice",
+  'cat-file -p "$SHA:$p" | wc -l',
+  'Never run one as written against the files on disk',
   'never re-rooted in `$WORKTREE`',
 ]);
 const personas = read(rule('reviewer-personas.md')).split(/(?=^### `)/m).filter((section) => section.startsWith('### `'));
@@ -269,6 +280,8 @@ const STALE = [
   'Reviewers never read the worktree or write a file',
   'nl -ba',
   'git status --porcelain',
+  'fetch origin pull/<n>/head:pr-<n>-review',
+  'Re-fetch SHA right before the publish step',
 ];
 const skillFiles = [skillFile, ...fs.readdirSync(path.join(skillDir, 'rules')).filter((name) => name.endsWith('.md')).map(rule)];
 const stale = skillFiles.flatMap((file) => STALE.filter((phrase) => flat(read(file)).includes(phrase)).map((phrase) => `${path.basename(file)}: ${phrase}`));
@@ -283,8 +296,8 @@ const recipe = readRecipe.replaceAll('<base>', () => 'main');
 const writeRecipe = fenced(between(skillFile, "1. Write your copy of each reviewer's final message", '2. Normalize'));
 const strayRecipe = fenced(between(skillFile, 'So check for stray writes around every batch', 'Mark the reviewer tasks'));
 const markLine = (strayRecipe.match(/^mkdir -p .*$/m) || [''])[0];
-const findLines = strayRecipe.split('\n').filter((line) => line.startsWith('find ')).join('\n');
-check('P9a the safe-read, safe-write and stray-write recipes are present', recipe.includes('xargs -0 -r') && writeRecipe.includes("<<'ZENSU_TEXT_<hex>'") && markLine !== '' && findLines.split('\n').length === 2);
+const scanLines = strayRecipe.split('\n').filter((line) => line !== markLine).join('\n');
+check('P9a the safe-read, safe-write and stray-write recipes are present', recipe.includes('xargs -0 -r') && writeRecipe.includes("<<'ZENSU_TEXT_<hex>'") && markLine !== '' && scanLines.includes('find "$ROOT"') && scanLines.includes('--git-common-dir'));
 
 const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-team-review-recipes-')));
 try {
@@ -312,6 +325,8 @@ try {
   git('init', '-q');
   fs.writeFileSync(path.join(repo, 'src', 'old', 'Moved.java'), Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
   fs.writeFileSync(path.join(repo, 'README.md'), 'docs\n');
+  fs.mkdirSync(path.join(repo, 'docs'));
+  fs.writeFileSync(path.join(repo, 'docs', 'Guide.md'), Array.from({ length: 30 }, (_, i) => `guide ${i + 1}`).join('\n') + '\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'base');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
@@ -323,6 +338,8 @@ try {
   fs.symlinkSync(secret, path.join(repo, 'docs-setup.md'));
   fs.writeFileSync(path.join(repo, 'src', 'new', 'Delim.java'), 'first\n\\:\\:\\:\nthird\n\\:\nfifth\n');
   fs.writeFileSync(path.join(repo, '.gitattributes'), '*.java diff=fixture\n');
+  git('mv', 'docs/Guide.md', 'src/new/Guide.java');
+  fs.appendFileSync(path.join(repo, 'src', 'new', 'Guide.java'), 'moved\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'pr');
   const sha = git('rev-parse', 'HEAD');
@@ -339,7 +356,7 @@ try {
     ['color.ui', 'always'],
     ['color.diff', 'always'],
   ]) git('config', key, value);
-  fs.writeFileSync(path.join(workdir, 'backend-idiom.full'), [oddName, 'docs-setup.md', 'src/new/Moved.java', 'src/new/Delim.java'].map((p) => `${p}\0`).join(''));
+  fs.writeFileSync(path.join(workdir, 'backend-idiom.full'), [oddName, 'docs-setup.md', 'src/new/Moved.java', 'src/new/Delim.java', 'src/old/Moved.java'].map((p) => `${p}\0`).join(''));
   fs.writeFileSync(path.join(workdir, 'empty.paths'), '');
   const env = { ...gitEnv, WORKTREE: repo, WORKDIR: workdir, SHA: sha };
   const planted = (names) => names.filter((name) => [sandbox, repo, workdir].some((dir) => fs.existsSync(path.join(dir, name))));
@@ -355,6 +372,7 @@ try {
     rootGit('init', '-q');
     rootGit('add', 'tracked.txt', 'docs/old.md', '.gitignore');
     rootGit('commit', '-q', '-m', 'base');
+    fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
     fs.appendFileSync(path.join(root, 'tracked.txt'), 'dirty\n');
     const strayEnv = { ...gitEnv, ROOT: root, WORKDIR: work, WORKTREE: path.join(work, 'wt') };
     const mark = spawnSync(shell, ['-c', markLine], { cwd: base, env: strayEnv, encoding: 'utf8' });
@@ -371,12 +389,13 @@ try {
     fs.unlinkSync(path.join(root, 'docs', 'old.md'));
     fs.writeFileSync(path.join(work, 'changed.paths'), 'y\0');
     fs.writeFileSync(path.join(work, 'wt', 'file.txt'), 'changed\n');
-    const scan = spawnSync(shell, ['-c', findLines], { cwd: base, env: strayEnv, encoding: 'utf8' });
+    fs.writeFileSync(path.join(root, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\n');
+    const scan = spawnSync(shell, ['-c', scanLines], { cwd: base, env: strayEnv, encoding: 'utf8' });
     const printed = (scan.stdout || '').split('\n').filter(Boolean);
-    const want = ['tracked.txt', 'build/new.log', 'scratch/b.txt', 'docs'].map((p) => path.join(root, p)).concat(path.join(work, 'changed.paths'));
+    const want = ['tracked.txt', 'build/new.log', 'scratch/b.txt', 'docs', '.git/hooks/post-checkout'].map((p) => path.join(root, p)).concat(path.join(work, 'changed.paths'));
     const missing = want.filter((p) => !printed.includes(p));
     const extra = printed.filter((p) => p === work || p.startsWith(path.join(work, 'wt')) || p.startsWith(path.join(work, 'mark')));
-    check(`P9m ${shell}: the stray-write scan sees re-edited, ignored, nested untracked and removed files`, mark.status === 0 && scan.status === 0 && missing.length === 0 && extra.length === 0, [`mark exit ${mark.status}, scan exit ${scan.status}`, ...missing.map((p) => `missing: ${p}`), ...extra.map((p) => `extra: ${p}`)]);
+    check(`P9m ${shell}: the stray-write scan sees re-edited, ignored, nested untracked and removed files and a new git hook`, mark.status === 0 && scan.status === 0 && missing.length === 0 && extra.length === 0, [`mark exit ${mark.status}, scan exit ${scan.status}`, ...missing.map((p) => `missing: ${p}`), ...extra.map((p) => `extra: ${p}`)]);
   };
   const shells = ['bash', ...(spawnSync('sh', ['-c', 'command -v zsh'], { encoding: 'utf8' }).status === 0 ? ['zsh'] : [])];
   for (const shell of shells) {
@@ -397,6 +416,8 @@ try {
     check(`P9k ${shell}: the head tree's paths are NUL-separated data`, tree.includes('README.md') && tree.includes(oddName));
     const gone = spawnSync(shell, ['-c', readRecipe.replaceAll('<base>', () => 'gone')], { cwd: sandbox, env, encoding: 'utf8' });
     check(`P9l ${shell}: a missing base ref stops the recipe`, gone.status !== 0 && (gone.stdout || '').includes('diff against origin/gone failed'));
+    check(`P9n ${shell}: a rename whose new path alone matches the slice keeps its old path`, out.includes('rename from docs/Guide.md') && out.includes('rename to src/new/Guide.java'));
+    check(`P9o ${shell}: a path with no text at the head is skipped in the full-text loop`, !out.includes('=== src/old/Moved.java') && out.includes('=== src/new/Moved.java'));
     const xargsLine = (recipe.match(/^xargs -0 -r .*$/m) || [''])[0];
     const emptyLine = xargsLine.replace('"$WORKDIR/backend-idiom.paths"', () => '"$WORKDIR/empty.paths"');
     const empty = spawnSync(shell, ['-c', emptyLine], { cwd: sandbox, env, encoding: 'utf8' });

@@ -18,8 +18,8 @@ WORKTREE="$WORKDIR/wt"
 
 # Create worktree — separate physical checkout, shared .git. DETACHED at the
 # fetched SHA so a re-run's fresh worktree never collides on the branch ref.
-git -C "$REPO" fetch origin pull/<n>/head:pr-<n>-review
-git -C "$REPO" fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"
+git -C "$REPO" fetch origin "+refs/pull/<n>/head:refs/heads/pr-<n>-review" "+refs/heads/<base>:refs/remotes/origin/<base>" ||
+  { echo "fetch failed"; exit 1; }
 git -C "$REPO" worktree add --force --detach "$WORKTREE" "$(git -C "$REPO" rev-parse pr-<n>-review)"
 ```
 
@@ -38,8 +38,8 @@ After `worktree add`:
 
 ## Phase A.1 — Scout Pitfalls
 
-- **`git fetch origin pull/<n>/head:pr-<n>-review` fails with "couldn't find remote ref"**: PR is from a fork. Use `gh pr checkout <n>` inside the worktree — but that command checks out into the *current* CWD, so first `cd "$WORKTREE"` then run it. Never run `gh pr checkout` from `$REPO` root.
-- **Head SHA changes between scout and publish**: Re-fetch SHA right before the publish step. The reviews API rejects stale SHAs with HTTP 422.
+- **The fetch of `refs/pull/<n>/head` fails with "couldn't find remote ref"**: PR is from a fork. Use `gh pr checkout <n>` inside the worktree — but that command checks out into the *current* CWD, so first `cd "$WORKTREE"` then run it. Never run `gh pr checkout` from `$REPO` root.
+- **Head SHA changes between scout and publish**: re-run the forced fetch of SKILL.md A.1 step 5 and `git rev-parse pr-<n>-review` right before the publish step. The reviews API rejects stale SHAs with HTTP 422.
 - **Wrong base branch**: PR JSON `baseRefName` is authoritative. Don't assume `main`/`dev` — read it, and fetch that branch before any diff (SKILL.md A.1 step 5): a stale `origin/<base>` puts base-branch changes into every persona slice.
 - **Huge PR (> 200 files)**: Cap `--stat` output, use `git diff --name-only` for routing only. Don't dump full diff into agent prompts.
 - **`$REPO` is not a git repo**: `git -C "$REPO" rev-parse --is-inside-work-tree` fails. Stop and ask the user for the right repo-root path.
