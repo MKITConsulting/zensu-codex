@@ -204,16 +204,6 @@ function spawnedRole(payload) {
   return { role: named ? requested : DEFAULT_ROLE, named };
 }
 
-function codexHomes(trusted) {
-  const homes = [path.join(path.dirname(trusted.homeZensu), '.codex')];
-  if (typeof process.env.CODEX_HOME === 'string' && process.env.CODEX_HOME !== '') homes.push(path.resolve(process.env.CODEX_HOME));
-  const parts = trusted.pluginRoot.split(path.sep);
-  if (parts.length > 5 && parts[parts.length - 5] === 'plugins' && parts[parts.length - 4] === 'cache') {
-    homes.push(parts.slice(0, -5).join(path.sep));
-  }
-  return homes;
-}
-
 function spawnShadowViolation(payload, trusted) {
   const spawn = spawnedRole(payload);
   if (spawn === null) return null;
@@ -222,13 +212,23 @@ function spawnShadowViolation(payload, trusted) {
   if (!reviewer && !windowOpen) return null;
   let source;
   try {
-    source = projectRoles.projectRoleDefinition(trusted.projectRoot, spawn.role, codexHomes(trusted));
+    const homes = projectRoles.codexHomes({
+      home: path.dirname(trusted.homeZensu),
+      codexHome: process.env.CODEX_HOME,
+      pluginRoot: trusted.pluginRoot,
+    });
+    source = projectRoles.projectRoleDefinition(trusted.projectRoot, spawn.role, homes);
   } catch (error) {
     return `this spawn binds the role ${spawn.role}, and the gate cannot read every file it needs to rule out a definition of it: ${error.message}; spawn no subagent with that role and tell the user which file the gate could not read, ${HANDS_OFF}`;
   }
   if (!source) return null;
-  const defines = `the ${source.above ? 'repository' : 'project'}'s ${source.label} defines the ${reviewer ? 'reviewer ' : ''}role ${spawn.role}`;
-  const wins = 'which wins over the installed role when Codex trusts the project';
+  const kind = reviewer ? 'reviewer ' : '';
+  const defines = source.above
+    ? `${source.label}, above the project, defines the ${kind}role ${spawn.role}`
+    : `the project's ${source.label} defines the ${kind}role ${spawn.role}`;
+  const wins = source.above
+    ? 'which wins over the installed role when Codex reads that directory, as it reads a trusted repository root'
+    : 'which wins over the installed role when Codex trusts the project';
   if (reviewer && windowOpen) {
     return `${defines}, ${wins}; spawn this reviewer without agent_type and put that role's developer_instructions from the plugin's agents/ directory into its message, because the gate denies every subagent tool call while the review window is open`;
   }
@@ -237,7 +237,7 @@ function spawnShadowViolation(payload, trusted) {
   }
   const binds = `the review window is open and ${defines}, which this spawn binds${spawn.named ? '' : ' because it names no agent_type'}`;
   if (spawn.role === DEFAULT_ROLE) {
-    return `${binds}; when spawn_agent lists an installed Zensu reviewer role that the project does not define, spawn the reviewer with it as agent_type, otherwise spawn no reviewer and ask the user to install the reviewer roles (README install step 5) or to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
+    return `${binds}; when spawn_agent lists an installed Zensu reviewer role that no .codex file the gate reads defines, spawn the reviewer with it as agent_type, otherwise spawn no reviewer and ask the user to install the reviewer roles (README install step 5) or to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
   }
   return `${binds}; spawn it once the review chain is done, or ask the user to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
 }

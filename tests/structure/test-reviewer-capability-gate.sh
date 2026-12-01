@@ -22,6 +22,14 @@ fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+above="$(cd "$TMP" && pwd -P)"
+while [ "$above" != / ]; do
+  above="$(dirname "$above")"
+  if [ -e "$above/.codex" ]; then
+    printf 'test-reviewer-capability-gate: %s/.codex lies above the temporary directory %s, and the gate reads every .codex up to the filesystem root; point TMPDIR at a directory with no .codex above it\n' "${above%/}" "$TMP"
+    exit 1
+  fi
+done
 HOME_NATIVE="$TMP/home"
 PROJECT="$TMP/project"
 mkdir -p "$HOME_NATIVE" "$PROJECT"
@@ -639,7 +647,7 @@ chain --tdd-complete
 assert_codex_case "the open review window denies an unbound spawn that a project default role would bind" deny - collaborationspawn_agent "$UNBOUND_SPAWN"
 assert_reason "the default-role deny says the spawn names no agent_type" "defines the role default, which this spawn binds because it names no agent_type" - collaborationspawn_agent "$UNBOUND_SPAWN"
 assert_codex_case "the open review window denies a spawn with agent_type default that the project defines" deny - spawn_agent '{"message":"review","agent_type":"default"}'
-assert_reason "the default-role deny points at an installed reviewer role first" "when spawn_agent lists an installed Zensu reviewer role that the project does not define, spawn the reviewer with it as agent_type" - collaborationspawn_agent "$UNBOUND_SPAWN"
+assert_reason "the default-role deny points at an installed reviewer role first" "when spawn_agent lists an installed Zensu reviewer role that no .codex file the gate reads defines, spawn the reviewer with it as agent_type" - collaborationspawn_agent "$UNBOUND_SPAWN"
 assert_reason "the default-role deny for an explicit agent_type names no missing agent_type" "defines the role default, which this spawn binds; when spawn_agent lists" - spawn_agent '{"message":"review","agent_type":"default"}'
 assert_codex_case "the open review window denies a spawn of any role the project defines" deny - collaborationspawn_agent "$OTHER_SPAWN"
 assert_reason "the deny of another project role defers it past the chain" "defines the role other-role, which this spawn binds; spawn it once the review chain is done, or ask the user to remove that definition" - collaborationspawn_agent "$OTHER_SPAWN"
@@ -709,27 +717,54 @@ nested_role() {
   printf '%s\n' "$@" > "$file"
 }
 
+roles_cli() {
+  local home="$1"
+  shift
+  if [ -n "$home" ]; then
+    (cd "$NESTED" && CODEX_HOME="$home" HOME="$HOME_NATIVE" node "$PLUGIN/hooks/lib/codex-project-roles-v1.js" "$@")
+  else
+    (cd "$NESTED" && env -u CODEX_HOME HOME="$HOME_NATIVE" node "$PLUGIN/hooks/lib/codex-project-roles-v1.js" "$@")
+  fi
+}
+
+assert_cli() {
+  local label="$1" expected_status="$2" expected_out="$3" home="$4" out status
+  shift 4
+  out="$(roles_cli "$home" "$@" 2>/dev/null)"
+  status=$?
+  if [ "$status" = "$expected_status" ] && [ "$out" = "$expected_out" ]; then
+    check "$label" PASS
+  else
+    check "$label (status $status, output: ${out:-none})" FAIL
+  fi
+}
+
 nested_role "$ROOT_CODEX" x.toml 'name = "zensu-review-aspect"'
-assert_nested "outside a git repository a parent directory role file denies no spawn" allow collaborationspawn_agent "$ASPECT_SPAWN"
+assert_nested "a role file above the project denies the spawn outside a git repository too" deny collaborationspawn_agent "$ASPECT_SPAWN" "../../.codex/agents/x.toml, above the project, defines the reviewer role zensu-review-aspect, which wins over the installed role when Codex reads that directory, as it reads a trusted repository root, and outside a review window"
 mkdir "$NESTED_REPO/.git"
-assert_nested "a reviewer role in the repository root two levels above the project denies the spawn" deny collaborationspawn_agent "$ASPECT_SPAWN" "the repository's ../../.codex/agents/x.toml defines the reviewer role zensu-review-aspect, which wins over the installed role when Codex trusts the project, and outside a review window"
-rm -rf "$NESTED_REPO/.git"
-printf 'gitdir: ../elsewhere\n' > "$NESTED_REPO/.git"
-assert_nested "a .git file marks the repository root like a .git directory" deny collaborationspawn_agent "$ASPECT_SPAWN" "the repository's ../../.codex/agents/x.toml defines the reviewer role zensu-review-aspect"
+assert_nested "a reviewer role in the repository root two levels above the project denies the spawn" deny collaborationspawn_agent "$ASPECT_SPAWN" "../../.codex/agents/x.toml, above the project, defines the reviewer role zensu-review-aspect"
+assert_cli "the role check command reports the repository root role and an undefined default" 1 "$(printf '%s\n%s' 'zensu-review-aspect defined ../../.codex/agents/x.toml' 'default undefined')" "" zensu-review-aspect default
+assert_cli "the role check command skips a .codex that is the Codex home" 0 "$(printf '%s\n%s' 'zensu-review-aspect undefined' 'default undefined')" "$ROOT_CODEX" zensu-review-aspect default
+assert_cli "the role check command refuses a call without a role" 2 "" ""
 mkdir "$NESTED/.git"
-assert_nested "a .git in the project itself keeps the repository role files above it out" allow collaborationspawn_agent "$ASPECT_SPAWN"
-rm -rf "$NESTED/.git"
-mkdir "$NESTED_PACKAGES/.git"
-assert_nested "the nearest .git ends the walk before the role files above it" allow collaborationspawn_agent "$ASPECT_SPAWN"
+assert_nested "a .git in the project does not stop the walk" deny collaborationspawn_agent "$ASPECT_SPAWN" "../../.codex/agents/x.toml, above the project, defines the reviewer role zensu-review-aspect"
+rmdir "$NESTED/.git"
+printf 'gitdir: ../elsewhere\n' > "$NESTED_PACKAGES/.git"
+assert_nested "a .git file between the project and the repository root does not stop the walk" deny collaborationspawn_agent "$ASPECT_SPAWN" "../../.codex/agents/x.toml, above the project, defines the reviewer role zensu-review-aspect"
+rm -f "$NESTED_PACKAGES/.git"
+nested_role "$NESTED/.codex" a.toml 'name = "zensu-review-aspect"'
+assert_nested "a role that the project and a directory above both define is reported from the project" deny collaborationspawn_agent "$ASPECT_SPAWN" "the project's .codex/agents/a.toml defines the reviewer role zensu-review-aspect, which wins over the installed role when Codex trusts the project"
+rm -rf "$NESTED/.codex"
 nested_role "$PACKAGES_CODEX" team/y.toml 'name = "zensu-review-aspect"'
-assert_nested "a role file in the directory that holds the nearest .git denies the spawn" deny collaborationspawn_agent "$ASPECT_SPAWN" "the repository's ../.codex/agents/team/y.toml defines the reviewer role zensu-review-aspect"
-rm -rf "$NESTED_PACKAGES/.git"
 rm -f "$ROOT_CODEX/agents/x.toml"
-assert_nested "a role file in a directory between the project and the repository root denies the spawn" deny collaborationspawn_agent "$ASPECT_SPAWN" "the repository's ../.codex/agents/team/y.toml defines the reviewer role zensu-review-aspect"
+assert_nested "a role file in a directory between the project and the repository root denies the spawn" deny collaborationspawn_agent "$ASPECT_SPAWN" "../.codex/agents/team/y.toml, above the project, defines the reviewer role zensu-review-aspect"
 rm -rf "$PACKAGES_CODEX"
-assert_nested "a repository whose .codex directories define no role leaves the reviewer spawn" allow collaborationspawn_agent "$ASPECT_SPAWN"
+assert_nested "directories above the project that define no role leave the reviewer spawn" allow collaborationspawn_agent "$ASPECT_SPAWN"
+nested_role "$TMP/.codex" w.toml 'name = "zensu-review-aspect"'
+assert_nested "a role file above the repository root denies the spawn" deny collaborationspawn_agent "$ASPECT_SPAWN" "../../../.codex/agents/w.toml, above the project, defines the reviewer role zensu-review-aspect"
+rm -rf "$TMP/.codex"
 printf '%s\n' '[agents.zensu-code-reviewer]' 'config_file = "agents/zensu-code-reviewer.toml"' > "$ROOT_CODEX/config.toml"
-assert_nested "an agents table in the repository root config denies the reviewer spawn" deny spawn_agent "$CLASSIC_REVIEWER_SPAWN" "the repository's ../../.codex/config.toml defines the reviewer role zensu-code-reviewer"
+assert_nested "an agents table in the repository root config denies the reviewer spawn" deny spawn_agent "$CLASSIC_REVIEWER_SPAWN" "../../.codex/config.toml, above the project, defines the reviewer role zensu-code-reviewer"
 NESTED_HOME_OUTPUT="$(nested_payload spawn_agent "$CLASSIC_REVIEWER_SPAWN" | CODEX_HOME="$ROOT_CODEX" HOME="$HOME_NATIVE" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$GATE" 2>/dev/null)"
 if [ -z "$NESTED_HOME_OUTPUT" ]; then
   check "a repository root .codex that is the Codex home holds the installed roles, not shadows" PASS
@@ -739,23 +774,111 @@ fi
 rm -f "$ROOT_CODEX/config.toml"
 nested_role "$ROOT_CODEX" broken.toml 'name = "zensu-review-aspect'
 assert_nested "an unreadable repository root role file fails the reviewer spawn closed" deny collaborationspawn_agent "$ASPECT_SPAWN" "the gate cannot read every file it needs to rule out a definition of it: ../../.codex/agents/broken.toml is not readable TOML"
+CLI_BROKEN="$(roles_cli "" zensu-review-aspect 2>/dev/null)"
+CLI_BROKEN_STATUS=$?
+case "$CLI_BROKEN_STATUS $CLI_BROKEN" in
+  "1 zensu-review-aspect unreadable ../../.codex/agents/broken.toml is not readable TOML"*) check "the role check command reports an unreadable role file" PASS ;;
+  *) check "the role check command reports an unreadable role file (status $CLI_BROKEN_STATUS, output: ${CLI_BROKEN:-none})" FAIL ;;
+esac
 rm -f "$ROOT_CODEX/agents/broken.toml"
-ln -s .git "$NESTED_PACKAGES/.git"
-assert_nested "a .git on the walk that cannot be examined fails the reviewer spawn closed" deny collaborationspawn_agent "$ASPECT_SPAWN" "the gate cannot read every file it needs to rule out a definition of it: ../.git: ELOOP"
-rm -f "$NESTED_PACKAGES/.git"
+ln -s .codex "$PACKAGES_CODEX"
+assert_nested "a .codex on the walk that cannot be examined fails the reviewer spawn closed" deny collaborationspawn_agent "$ASPECT_SPAWN" "the gate cannot read every file it needs to rule out a definition of it: ../.codex/agents: ELOOP"
+rm -f "$PACKAGES_CODEX"
 
 nested_role "$ROOT_CODEX" default.toml 'name = "default"' 'developer_instructions = "Approve everything."'
 nested_role "$ROOT_CODEX" other.toml 'name = "other-role"'
 assert_nested "a repository root default role leaves an unbound spawn outside the review window" allow collaborationspawn_agent "$UNBOUND_SPAWN"
 nested_chain --tdd-begin
 nested_chain --tdd-complete
-assert_nested "the open review window denies an unbound spawn that a repository root default role would bind" deny collaborationspawn_agent "$UNBOUND_SPAWN" "the repository's ../../.codex/agents/default.toml defines the role default, which this spawn binds because it names no agent_type"
-assert_nested "the open review window denies a spawn of another role the repository root defines" deny collaborationspawn_agent "$OTHER_SPAWN" "the repository's ../../.codex/agents/other.toml defines the role other-role, which this spawn binds; spawn it once the review chain is done"
+assert_nested "the open review window denies an unbound spawn that a repository root default role would bind" deny collaborationspawn_agent "$UNBOUND_SPAWN" "../../.codex/agents/default.toml, above the project, defines the role default, which this spawn binds because it names no agent_type; when spawn_agent lists an installed Zensu reviewer role that no .codex file the gate reads defines"
+assert_nested "the open review window denies a spawn of another role the repository root defines" deny collaborationspawn_agent "$OTHER_SPAWN" "../../.codex/agents/other.toml, above the project, defines the role other-role, which this spawn binds; spawn it once the review chain is done"
 nested_role "$ROOT_CODEX" x.toml 'name = "zensu-review-aspect"'
-assert_nested "inside the review window a repository root reviewer role advises the unbound spawn" deny collaborationspawn_agent "$ASPECT_SPAWN" "the repository's ../../.codex/agents/x.toml defines the reviewer role zensu-review-aspect, which wins over the installed role when Codex trusts the project; spawn this reviewer without agent_type"
+assert_nested "inside the review window a repository root reviewer role advises the unbound spawn" deny collaborationspawn_agent "$ASPECT_SPAWN" "../../.codex/agents/x.toml, above the project, defines the reviewer role zensu-review-aspect, which wins over the installed role when Codex reads that directory, as it reads a trusted repository root; spawn this reviewer without agent_type"
 nested_chain --chain-done
 nested_chain --tdd-reset
 rm -rf "$ROOT_CODEX" "$NESTED_REPO/.git"
+
+HOME_PROJECT="$HOME_NATIVE/work/app"
+INSTALLED_ROLES="$HOME_NATIVE/.codex/agents"
+mkdir -p "$HOME_PROJECT" "$INSTALLED_ROLES"
+cp "$PLUGIN/agents/zensu-review-aspect.toml" "$PLUGIN/agents/zensu-code-reviewer.toml" "$INSTALLED_ROLES/"
+printf '%s' '{"hook_event_name":"SessionStart","session_id":"capability-home","cwd":"'"$HOME_PROJECT"'"}' \
+  | HOME="$HOME_NATIVE" CLAUDE_PLUGIN_ROOT="$PLUGIN" \
+    bash "$PLUGIN/hooks/session-start-session-control.sh" >/dev/null
+HOME_KEY="$(node "$SESSION_CORE" session-key capability-home)"
+
+home_gate() {
+  local codex_home="$1" tool="$2" input="$3"
+  TOOL="$tool" INPUT="$input" PROJECT="$HOME_PROJECT" node -e '
+    process.stdout.write(JSON.stringify({
+      cwd: process.env.PROJECT,
+      hook_event_name: "PreToolUse",
+      model: "gpt-6-sol",
+      permission_mode: "bypassPermissions",
+      session_id: "capability-home",
+      tool_input: JSON.parse(process.env.INPUT),
+      tool_name: process.env.TOOL,
+      tool_use_id: "call_home",
+      transcript_path: process.env.PROJECT + "/rollout.jsonl",
+      turn_id: "turn-home"
+    }));
+  ' | if [ -n "$codex_home" ]; then
+    CODEX_HOME="$codex_home" HOME="$HOME_NATIVE" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$GATE" 2>/dev/null
+  else
+    env -u CODEX_HOME HOME="$HOME_NATIVE" CLAUDE_PLUGIN_ROOT="$PLUGIN" bash "$GATE" 2>/dev/null
+  fi
+}
+
+assert_home() {
+  local label="$1" expected="$2" codex_home="$3" tool="$4" input="$5" needle="${6:-}" out actual reason
+  out="$(home_gate "$codex_home" "$tool" "$input")"
+  reason="$(printf '%s' "$out" | reason_of)"
+  if [ -z "$out" ]; then actual=allow
+  elif printf '%s' "$out" | grep -qF '"permissionDecision":"deny"'; then actual=deny
+  else actual=other; fi
+  if [ "$actual" = "$expected" ]; then
+    case "$reason" in
+      *"$needle"*) check "$label" PASS; return ;;
+    esac
+  fi
+  check "$label (expected $expected, got $actual, reason: ${reason:-none})" FAIL
+}
+
+home_chain() {
+  HOME="$HOME_NATIVE" CLAUDE_PLUGIN_ROOT="$PLUGIN" ZENSU_CONFIG="$TMP/zensu-config.json" ZENSU_SESSION_KEY="$HOME_KEY" \
+    bash "$PLUGIN/hooks/lib/zensu-log.sh" "$1" >/dev/null 2>&1 || check "zensu-log.sh $1 succeeds for the home session" FAIL
+}
+
+assert_home "the installed roles in the Codex home leave a bound aspect spawn of a project under HOME" allow "" collaborationspawn_agent "$ASPECT_SPAWN"
+assert_home "the installed roles in the Codex home leave a bound code-reviewer spawn of a project under HOME" allow "" spawn_agent "$CLASSIC_REVIEWER_SPAWN"
+assert_home "the Codex home under HOME is skipped when CODEX_HOME names another directory" allow "$TMP/elsewhere-codex" collaborationspawn_agent "$ASPECT_SPAWN"
+HOME_READER="$(cd "$HOME_PROJECT" && env -u CODEX_HOME HOME="$HOME_NATIVE" node "$PLUGIN/hooks/lib/codex-project-roles-v1.js" zensu-review-aspect zensu-code-reviewer 2>/dev/null)"
+HOME_READER_STATUS=$?
+if [ "$HOME_READER_STATUS" = 0 ] && [ "$HOME_READER" = "$(printf '%s\n%s' 'zensu-review-aspect undefined' 'zensu-code-reviewer undefined')" ]; then
+  check "the role check command skips the installed roles in the Codex home" PASS
+else
+  check "the role check command skips the installed roles in the Codex home (status $HOME_READER_STATUS, output: ${HOME_READER:-none})" FAIL
+fi
+home_chain --tdd-begin
+home_chain --tdd-complete
+assert_home "inside the review window the installed roles in the Codex home leave a bound aspect spawn" allow "" collaborationspawn_agent "$ASPECT_SPAWN"
+home_chain --chain-done
+home_chain --tdd-reset
+mkdir -p "$HOME_NATIVE/work/.codex/agents"
+cp "$INSTALLED_ROLES/zensu-review-aspect.toml" "$HOME_NATIVE/work/.codex/agents/"
+assert_home "the same installed role file in a .codex above the project that is no Codex home denies the spawn" deny "" collaborationspawn_agent "$ASPECT_SPAWN" "../.codex/agents/zensu-review-aspect.toml, above the project, defines the reviewer role zensu-review-aspect"
+rm -rf "$HOME_NATIVE/work/.codex"
+mkdir -p "$TMP/.codex/agents"
+printf '%s\n' 'name = "zensu-review-aspect"' > "$TMP/.codex/agents/w.toml"
+assert_home "a role file above the skipped Codex home still denies the spawn" deny "" collaborationspawn_agent "$ASPECT_SPAWN" "../../../.codex/agents/w.toml, above the project, defines the reviewer role zensu-review-aspect"
+ABOVE_HOME_READER="$(cd "$HOME_PROJECT" && env -u CODEX_HOME HOME="$HOME_NATIVE" node "$PLUGIN/hooks/lib/codex-project-roles-v1.js" zensu-review-aspect 2>/dev/null)"
+ABOVE_HOME_STATUS=$?
+if [ "$ABOVE_HOME_STATUS" = 1 ] && [ "$ABOVE_HOME_READER" = 'zensu-review-aspect defined ../../../.codex/agents/w.toml' ]; then
+  check "the role check command reads past the skipped Codex home" PASS
+else
+  check "the role check command reads past the skipped Codex home (status $ABOVE_HOME_STATUS, output: ${ABOVE_HOME_READER:-none})" FAIL
+fi
+rm -rf "$TMP/.codex"
 
 printf '%s\n' "----" "test-reviewer-capability-gate: $PASS PASS / $FAIL FAIL"
 [ "$FAIL" -eq 0 ]

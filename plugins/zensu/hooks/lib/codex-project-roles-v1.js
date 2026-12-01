@@ -379,15 +379,18 @@ function roleDirectories(projectRoot) {
   const directories = [];
   for (let directory = projectRoot; ; directory = path.dirname(directory)) {
     directories.push(directory);
-    const marker = path.join(directory, '.git');
-    try {
-      fs.statSync(marker);
-      return directories;
-    } catch (error) {
-      if (!missing(error)) throw new Error(`${relativeLabel(projectRoot, marker)}: ${describe(error)}`);
-    }
-    if (path.dirname(directory) === directory) return [projectRoot];
+    if (path.dirname(directory) === directory) return directories;
   }
+}
+
+function codexHomes({ home, codexHome, pluginRoot }) {
+  const homes = [path.join(home, '.codex')];
+  if (typeof codexHome === 'string' && codexHome !== '') homes.push(path.resolve(codexHome));
+  const parts = pluginRoot.split(path.sep);
+  if (parts.length > 5 && parts[parts.length - 5] === 'plugins' && parts[parts.length - 4] === 'cache') {
+    homes.push(parts.slice(0, -5).join(path.sep));
+  }
+  return homes;
 }
 
 function scanFile(file, label, visit) {
@@ -434,8 +437,8 @@ function definitionIn(directory, origin, role) {
   return defined ? label : null;
 }
 
-function projectRoleDefinition(projectRoot, role, codexHomes = []) {
-  const homes = new Set(codexHomes.map(realDirectory).filter((home) => home !== null));
+function projectRoleDefinition(projectRoot, role, homeDirectories = []) {
+  const homes = new Set(homeDirectories.map(realDirectory).filter((home) => home !== null));
   for (const directory of roleDirectories(projectRoot)) {
     const codex = realDirectory(path.join(directory, '.codex'));
     if (codex !== null && homes.has(codex)) continue;
@@ -445,6 +448,45 @@ function projectRoleDefinition(projectRoot, role, codexHomes = []) {
   return null;
 }
 
+function main(argv, env) {
+  const roles = argv.slice(2);
+  if (roles.length === 0 || roles.some((role) => role === '' || role.startsWith('-'))) {
+    process.stderr.write('usage: codex-project-roles-v1.js <role> [<role> ...]\n');
+    return 2;
+  }
+  if (typeof env.HOME !== 'string' || env.HOME === '') {
+    process.stderr.write('codex-project-roles-v1.js: HOME is not set\n');
+    return 2;
+  }
+  let projectRoot;
+  let pluginRoot;
+  try {
+    projectRoot = fs.realpathSync.native(process.cwd());
+    pluginRoot = fs.realpathSync.native(path.resolve(__dirname, '..', '..'));
+  } catch (error) {
+    process.stderr.write(`codex-project-roles-v1.js: ${describe(error)}\n`);
+    return 2;
+  }
+  const homes = codexHomes({ home: env.HOME, codexHome: env.CODEX_HOME, pluginRoot });
+  let status = 0;
+  for (const role of roles) {
+    let line;
+    try {
+      const source = projectRoleDefinition(projectRoot, role, homes);
+      line = source ? `${role} defined ${source.label}` : `${role} undefined`;
+      if (source) status = 1;
+    } catch (error) {
+      line = `${role} unreadable ${error.message}`;
+      status = 1;
+    }
+    process.stdout.write(`${line}\n`);
+  }
+  return status;
+}
+
+if (require.main === module) process.exitCode = main(process.argv, process.env);
+
 module.exports = {
+  codexHomes,
   projectRoleDefinition,
 };

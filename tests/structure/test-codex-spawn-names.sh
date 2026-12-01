@@ -123,16 +123,16 @@ check('tdd spawns nothing over a project default role and follows a spawn deny',
   fanOut.includes('A project role named `default`') && fanOut.includes('spawn nothing') && fanOut.includes('follow the deny reason'));
 check('tdd names the name field and every .codex/agents depth as role sources',
   fanOut.includes('the `name` field of a `.toml` file anywhere under its `.codex/agents/`'));
-check('tdd counts the .codex of every directory up to the nearest .git as role sources',
-  fanOut.includes('count the `.codex` of every directory from the one Codex runs in up to the nearest one above it that holds `.git`')
-  && fanOut.includes('Otherwise only the project\'s own `.codex` counts'));
+check('tdd counts the .codex of every directory up to the filesystem root and checks it with the gate reader',
+  fanOut.includes('The `.codex` of every directory above the project, up to the filesystem root, counts the same way')
+  && fanOut.includes('node "$PLUGIN_ROOT/hooks/lib/codex-project-roles-v1.js" zensu-review-aspect zensu-code-reviewer default'));
 check('tdd routes the reviewer findings in the main thread', consume.includes('no hook fires on its completion'));
 check('tdd ties the fan-out confinement claim to the review window',
   !skill('tdd').includes('is strictly read-only') && !skill('tdd').includes('five read-only')
   && skill('tdd').includes('by contract, plus the capability gate, which denies every hooked tool call of every subagent from `--tdd-complete` until `--chain-done`'));
 check('tdd settles the role binding before --tdd-complete arms the chain',
   skill('tdd').includes("Before step 1, settle step 4's role binding") && skill('tdd').includes('do not run step 1')
-  && skill('tdd').includes('or because a file that step 4\'s check reads cannot be read'));
+  && skill('tdd').includes('or because step 4\'s check reports a role `unreadable`'));
 check('tdd names the way out of an open review window and keeps the model off the project files',
   fanOut.includes('A chain left open keeps the subagent deny until `$zensu-self-review` closes it')
   && fanOut.includes('never edit those `.codex` files yourself') && fanOut.includes('A removed definition counts only in a new chat'));
@@ -149,8 +149,8 @@ for (const file of ['skills/implement/SKILL.md', 'skills/zensu-help/SKILL.md', '
 }
 check('implement makes agent_type conditional', doc('skills/implement/SKILL.md').includes('in `agent_type` when `spawn_agent` lists it'));
 check('zensu-help names the project role source', doc('skills/zensu-help/SKILL.md').includes("the project's `.codex/agents/`"));
-check('zensu-help names the walk up to the nearest .git',
-  doc('skills/zensu-help/SKILL.md').includes('the `.codex` of any directory from the one Codex runs in up to the nearest one that holds `.git`'));
+check('zensu-help names the .codex of every directory above the working directory',
+  doc('skills/zensu-help/SKILL.md').includes('the `.codex` of the directory Codex runs in, or of any directory above it, shadows'));
 const conventions = doc('AGENTS.zensu.md');
 check('AGENTS.zensu.md spawns the review chain with fork_turns "none"', conventions.includes('fork_turns: "none"'));
 check('AGENTS.zensu.md keeps CLI work in the main thread', conventions.includes('in the main thread, through the `$zensu-*` skills') && conventions.includes('it never runs the CLI'));
