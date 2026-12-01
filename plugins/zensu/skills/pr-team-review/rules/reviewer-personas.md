@@ -38,7 +38,7 @@ Hard caps: ≤ 8 inline findings per persona. Severity meaning:
 This section is for the lead and never goes into a reviewer prompt. A persona reads nothing itself. It runs as a `default` subagent: Codex offers it no file-read tool, and while the Zensu hooks are trusted, the capability gate denies it the shell and every path outside the project root, and this run's worktree and workspace both lie outside it. The lead reads each persona's evidence as SKILL.md's **Reading the PR safely** shows, with `$WORKTREE` (the absolute path to this run's detached worktree, the `wt/` subdir of an `mktemp -d` workspace) as the working directory, and pastes the output into the persona prompt, each under the command that produced it:
 
 - the hunks, with their `@@` headers, of the persona's slice of the changed paths, cut by its **Evidence** line below;
-- the numbered full text, read from the object store at the head SHA, of each file in that slice whose hunks alone cannot be judged and of each file its Evidence line names;
+- the numbered full text, read from the object store at the head SHA, of each file in that slice whose hunks alone cannot be judged and of each file its Evidence line names, cut from the head tree's path list (`$WORKDIR/tree.paths`) when the PR does not change it;
 - the output of the persona's **Useful commands**.
 
 The **Useful commands** under each persona below are reads of this kind for the lead to run. Where one searches, run it as `git -C "$WORKTREE" grep -n -e '<pattern>' "$SHA" -- '<pathspec>'`; where one names a changed file (`<aggregate>`, `<X>Test`), take each path from the persona's path list as a quoted variable, never typed into the command. **Never** run them in the user's main repo at `$REPO` (`~/IdeaProjects/.../<repo>`). The user has parallel work there — any `git checkout`, `git switch`, or stray write would clobber their branch. The `--context=` documents (refinement repos, glossary files) are the exception: the lead reads them at the absolute paths SKILL.md resolves before Phase A, never re-rooted in `$WORKTREE`, and pastes what the persona's Evidence line names. `$WORKDIR/<role>.json` is written by the lead alone.
@@ -132,7 +132,7 @@ grep -rn "ProjectAccessChecker\|@PostAuthorize" src/main/   # check it's actuall
 
 **Focus:** REST conventions (PUT=full-replace vs PATCH=partial), DTO/Request/Response separation (no application DTOs leaking through presentation), OpenAPI annotations, error contract (RFC 7807 ProblemDetail), pagination (no `Page<T>` leaking Spring-Data internals), HTTP status codes (201/204 differentiation), idempotency keys.
 
-**Evidence:** the hunks of the changed controllers, route files and OpenAPI files, plus the DTOs they return.
+**Evidence:** the hunks of the changed controllers, route files and OpenAPI files, plus the numbered full text of the DTOs they return, cut from the head tree's path list.
 
 **Useful commands:**
 ```bash
@@ -189,7 +189,7 @@ grep -rn "<topic>" <context-path>
 
 **Focus:** Design system adherence (no one-off colors/spacing), WCAG (contrast, focus states, screen reader), responsive (mobile-first breakpoints), i18n (no hard-coded strings).
 
-**Evidence:** the hunks of the changed templates and style files, plus the design-system files they import.
+**Evidence:** the hunks of the changed templates and style files, plus the numbered full text of the design-system files they import, cut from the head tree's path list.
 
 **Prompt template:** Audit visual + UX consistency against design system. Check WCAG AA (contrast, focus), responsive breakpoints, i18n coverage. Max 8 inline findings.
 
@@ -229,7 +229,7 @@ grep -rn "<topic>" <context-path>
 
 **Focus:** Clarity, consistency, cross-links, glossary alignment, broken anchor links, code-block syntax tags.
 
-**Evidence:** the numbered full text of every changed doc, the list of the repository's docs (`git -C "$WORKTREE" ls-files -z -- '*.md' '*.adoc' '*.rst'`), and the numbered text of each doc a changed relative link points to.
+**Evidence:** the numbered full text of every changed doc, the list of the repository's docs (`git -C "$WORKTREE" ls-files -z -- '*.md' '*.adoc' '*.rst'`), and the numbered text of each doc a changed relative link points to, cut from the head tree's path list.
 
 **Prompt template:** Read every changed doc in full; the lead pastes each one's text, not only its hunks. Flag: dead links, glossary inconsistencies, missing code-fence languages, contradictions with sibling docs. Max 8 inline findings.
 

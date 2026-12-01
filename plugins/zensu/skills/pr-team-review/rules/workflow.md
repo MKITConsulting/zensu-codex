@@ -19,6 +19,7 @@ WORKTREE="$WORKDIR/wt"
 # Create worktree — separate physical checkout, shared .git. DETACHED at the
 # fetched SHA so a re-run's fresh worktree never collides on the branch ref.
 git -C "$REPO" fetch origin pull/<n>/head:pr-<n>-review
+git -C "$REPO" fetch origin "+refs/heads/<base>:refs/remotes/origin/<base>"
 git -C "$REPO" worktree add --force --detach "$WORKTREE" "$(git -C "$REPO" rev-parse pr-<n>-review)"
 ```
 
@@ -39,7 +40,7 @@ After `worktree add`:
 
 - **`git fetch origin pull/<n>/head:pr-<n>-review` fails with "couldn't find remote ref"**: PR is from a fork. Use `gh pr checkout <n>` inside the worktree — but that command checks out into the *current* CWD, so first `cd "$WORKTREE"` then run it. Never run `gh pr checkout` from `$REPO` root.
 - **Head SHA changes between scout and publish**: Re-fetch SHA right before the publish step. The reviews API rejects stale SHAs with HTTP 422.
-- **Wrong base branch**: PR JSON `baseRefName` is authoritative. Don't assume `main`/`dev` — read it.
+- **Wrong base branch**: PR JSON `baseRefName` is authoritative. Don't assume `main`/`dev` — read it, and fetch that branch before any diff (SKILL.md A.1 step 5): a stale `origin/<base>` puts base-branch changes into every persona slice.
 - **Huge PR (> 200 files)**: Cap `--stat` output, use `git diff --name-only` for routing only. Don't dump full diff into agent prompts.
 - **`$REPO` is not a git repo**: `git -C "$REPO" rev-parse --is-inside-work-tree` fails. Stop and ask the user for the right repo-root path.
 
@@ -62,7 +63,7 @@ For docs-only PRs (only `*.md` changes), skip multi-cast — go straight to `doc
 
 ## Phase B — Spawn Pitfalls
 
-- **Run every persona read in `$WORKTREE`, never in `$REPO`**: the lead runs each persona's diff and reads with `git -C "$WORKTREE" ...`, as SKILL.md's **Reading the PR safely** shows: paths only as NUL-separated data, file text only from the object store. The user works in `$REPO` in parallel, and a stray `git checkout` there would clobber their branch (see Worktree-Isolation section above). The `--context` documents are the exception: read them at their absolute paths, never re-rooted in `$WORKTREE`.
+- **Run every persona read in `$WORKTREE`, never in `$REPO`**: the lead runs each persona's diff and reads with `git -C "$WORKTREE" ...`, as SKILL.md's **Reading the PR safely** shows: paths only as NUL-separated data, file text only from the object store, hunks only with the pinned diff options. The user works in `$REPO` in parallel, and a stray `git checkout` there would clobber their branch (see Worktree-Isolation section above). The `--context` documents are the exception: read them at their absolute paths, never re-rooted in `$WORKTREE`.
 - **Parallel spawn matters**: ask Codex to run the whole cast as subagents in ONE parallel batch. Serial spawning wastes wall-clock time (each reviewer takes 1-2 min — parallel completes in 2 min, serial in 16 min).
 - **Packet size drives Phase B's cost**: the lead reads and pastes every persona's evidence before the batch, so a big cast on a big PR costs lead time and context; keep each packet to its persona's Evidence slice.
 - **Each subagent returns its result as its final message**: it runs to completion and returns its JSON, the only text of a subagent the parent receives; the lead writes it to `$WORKDIR/<role>.json` and consumes that file. There is no background/idle/messaging layer on Codex.
