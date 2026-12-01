@@ -224,15 +224,16 @@ function spawnShadowViolation(payload, trusted) {
   try {
     source = projectRoles.projectRoleDefinition(trusted.projectRoot, spawn.role, codexHomes(trusted));
   } catch (error) {
-    return `this spawn binds the role ${spawn.role}, and the project's own .codex files cannot be read to rule out a definition of it: ${error.message}; spawn no subagent with that role and tell the user which file the gate could not read, ${HANDS_OFF}`;
+    return `this spawn binds the role ${spawn.role}, and the gate cannot read every file it needs to rule out a definition of it: ${error.message}; spawn no subagent with that role and tell the user which file the gate could not read, ${HANDS_OFF}`;
   }
   if (!source) return null;
-  const defines = `the project's ${source} defines the ${reviewer ? 'reviewer ' : ''}role ${spawn.role}`;
+  const defines = `the ${source.above ? 'repository' : 'project'}'s ${source.label} defines the ${reviewer ? 'reviewer ' : ''}role ${spawn.role}`;
+  const wins = 'which wins over the installed role when Codex trusts the project';
   if (reviewer && windowOpen) {
-    return `${defines}, which wins over the installed role; spawn this reviewer without agent_type and put that role's developer_instructions from the plugin's agents/ directory into its message, because the gate denies every subagent tool call while the review window is open`;
+    return `${defines}, ${wins}; spawn this reviewer without agent_type and put that role's developer_instructions from the plugin's agents/ directory into its message, because the gate denies every subagent tool call while the review window is open`;
   }
   if (reviewer) {
-    return `${defines}, which wins over the installed role, and outside a review window a reviewer spawned without agent_type is not confined; spawn no reviewer and ask the user to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
+    return `${defines}, ${wins}, and outside a review window a reviewer spawned without agent_type is not confined; spawn no reviewer and ask the user to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
   }
   const binds = `the review window is open and ${defines}, which this spawn binds${spawn.named ? '' : ' because it names no agent_type'}`;
   if (spawn.role === DEFAULT_ROLE) {
