@@ -48,8 +48,10 @@ Each scenario runs in its own project directory, or in a `project` subdirectory
 of it when the scenario measures the directory above. `config.toml` trusts each
 of these directories unless the scenario marks one `trust_level = "untrusted"`
 or leaves it without a trust entry, and after every `codex exec` run the probe
-reads back the trust level the run left for its project, because `codex exec`
-records a trust level of its own for a project that has none.
+reads back the trust level the run left for its project, because in the 0.166.0
+recording (approval `never`, sandbox `danger-full-access`, hook trust bypassed)
+`codex exec` wrote `trust_level = "trusted"` for a project that had no trust
+entry.
 
 `mock-model.js` serves the Responses API and hands every request to the
 scenario's responder in `probe.js`. The responder replays a script of function
