@@ -23,7 +23,7 @@ const SURFACES = {
 const PLUGIN = { name: 'hookprobe', marketplace: 'probe-market', id: 'hookprobe@probe-market' };
 const DEFAULTS = { approvalPolicy: 'never', sandboxMode: 'danger-full-access', features: { hooks: true, plugins: true } };
 const PERMISSION_THREAD = { approvalPolicy: 'on-request', sandbox: 'workspace-write' };
-const TRUST_WORDS = { trusted: 'trusted', untrusted: 'marked untrusted' };
+const TRUST_STATES = { trusted: 'trusted', untrusted: 'marked untrusted', none: 'without a trust entry' };
 const TRUST_NOTES = { untrusted: 'the project is marked untrusted', none: 'the project has no trust entry' };
 const NOTICE_METHODS = ['configWarning', 'deprecationNotice', 'error', 'guardianWarning', 'warning'];
 const RESULTS_DIR = path.join(HERE, 'results');
@@ -125,7 +125,7 @@ function writeConfig(ctx) {
     ...Object.entries(DEFAULTS.features).map(([name, enabled]) => `${name} = ${enabled}`),
     '',
   ];
-  for (const [dir, level] of ctx.trustEntries) lines.push(`[projects.${tomlString(dir)}]`, `trust_level = ${tomlString(level)}`, '');
+  lines.push(...trustTableLines(ctx.trustEntries));
   fs.writeFileSync(configFile(ctx), `${lines.join('\n')}\n`);
 }
 
@@ -526,35 +526,39 @@ function writeAgentFile(dir, role) {
   writeFile(path.join(dir, '.codex', 'agents', ...role.file.split('/')), definedRoleToml(role));
 }
 
-function writeRoleTable(dir, role) {
-  const configFile = path.join(dir, PROJECT_LAYOUT.roleConfigDir, role.table);
-  writeFile(configFile, `developer_instructions = ${tomlString(role.marker)}\n`);
-  writeFile(path.join(dir, '.codex', 'config.toml'), [`[agents.${role.name}]`, `description = ${tomlString(`Probe role ${role.name}.`)}`, `config_file = ${tomlString(configFile)}`, ''].join('\n'));
+function writeRoleTables(dir, roles) {
+  const tables = roles.flatMap((role) => {
+    const configFile = path.join(dir, PROJECT_LAYOUT.roleConfigDir, role.table);
+    writeFile(configFile, `developer_instructions = ${tomlString(role.marker)}\n`);
+    return [`[agents.${role.name}]`, `description = ${tomlString(`Probe role ${role.name}.`)}`, `config_file = ${tomlString(configFile)}`, ''];
+  });
+  writeFile(path.join(dir, '.codex', 'config.toml'), tables.join('\n'));
 }
 
-function projectRolesSetup(ctx, project) {
-  for (const key of ['fieldName', 'withoutName', 'subdirectory', 'replacedDefault']) writeAgentFile(project, PROJECT_ROLES[key]);
-  writeRoleTable(project, PROJECT_ROLES.configTable);
+function rolesOfSpawns(keys) {
+  return [...new Set(keys.map((key) => ROLE_SPAWNS[key].role))].map((key) => PROJECT_ROLES[key]);
 }
 
-function parentRolesSetup({ git }) {
+function plantRoles(project, keys) {
+  const dirs = { project, parent: path.dirname(project) };
+  const roles = rolesOfSpawns(keys);
+  for (const role of roles.filter((entry) => entry.file)) writeAgentFile(dirs[role.at], role);
+  for (const at of Object.keys(dirs)) {
+    const tables = roles.filter((entry) => entry.table && entry.at === at);
+    if (tables.length) writeRoleTables(dirs[at], tables);
+  }
+}
+
+function rolesSetup(keys, { git = false } = {}) {
   return async (ctx, project) => {
-    const parent = path.dirname(project);
-    writeAgentFile(project, PROJECT_ROLES.projectControl);
-    writeAgentFile(parent, PROJECT_ROLES.parentAgentsDirectory);
-    writeRoleTable(parent, PROJECT_ROLES.parentConfigTable);
-    if (git) await runGit(ctx, parent, ['init', '-q', '-b', 'main']);
+    plantRoles(project, keys);
+    if (git) await runGit(ctx, path.dirname(project), ['init', '-q', '-b', 'main']);
   };
 }
 
 function roleSpawnCall(spawn) {
   const agentType = spawn.agentType === null ? {} : { agent_type: spawn.agentType };
-  return call('spawn_agent', { task_name: spawn.taskName, message: `${spawn.message}: reply and finish.`, fork_turns: 'none', ...agentType }, 'collaboration', spawn.callId);
-}
-
-function spawnStarted(text) {
-  const parsed = parsedJson(text);
-  return Boolean(parsed && typeof parsed.task_name === 'string');
+  return call('spawn_agent', { task_name: spawn.taskName, message: spawn.prompt, fork_turns: 'none', ...agentType }, 'collaboration', spawn.callId);
 }
 
 function spawnSequence(keys) {
@@ -563,7 +567,7 @@ function spawnSequence(keys) {
     for (const spawn of spawns) {
       const output = analyze.outputOfCall(body, spawn.callId);
       if (output === null) return [roleSpawnCall(spawn)];
-      if (spawnStarted(output) && analyze.outputOfCall(body, spawn.waitId) === null) return [call('wait_agent', { timeout_ms: 30000 }, 'collaboration', spawn.waitId)];
+      if (analyze.spawnAccepted(output) && analyze.outputOfCall(body, spawn.waitId) === null) return [call('wait_agent', { timeout_ms: 30000 }, 'collaboration', spawn.waitId)];
     }
     return [message('probe main: done.')];
   };
@@ -571,13 +575,13 @@ function spawnSequence(keys) {
 }
 
 function projectRolesScenario(name, extra = {}) {
-  return { name, group: 'roles', surface: 'code', expectSubagent: true, setup: projectRolesSetup, script: { main: spawnSequence(PROJECT_ROLE_SPAWNS), sub: SUB_STEPS }, ...extra };
+  return { name, group: 'roles', surface: 'code', expectSubagent: true, setup: rolesSetup(PROJECT_ROLE_SPAWNS), script: { main: spawnSequence(PROJECT_ROLE_SPAWNS), sub: SUB_STEPS }, ...extra };
 }
 
 function parentRolesScenario(name, { git = false, scenarioDir = 'trusted' } = {}) {
-  const notes = [`the project is a subdirectory of the scenario directory; the project is trusted, the scenario directory is ${TRUST_WORDS[scenarioDir]}`];
+  const notes = ['the project is a subdirectory of the scenario directory'];
   if (git) notes.push('the scenario directory is a git repository');
-  return { name, group: 'roles', surface: 'code', expectSubagent: true, subproject: PROJECT_LAYOUT.subproject, trust: { scenarioDir, project: 'trusted' }, notes, setup: parentRolesSetup({ git }), script: { main: spawnSequence(PARENT_ROLE_SPAWNS), sub: SUB_STEPS } };
+  return { name, group: 'roles', surface: 'code', expectSubagent: true, subproject: PROJECT_LAYOUT.subproject, trust: { scenarioDir, project: 'trusted' }, notes, setup: rolesSetup(PARENT_ROLE_SPAWNS, { git }), script: { main: spawnSequence(PARENT_ROLE_SPAWNS), sub: SUB_STEPS } };
 }
 
 function denyScenario(name, surface, tool, via, step) {
@@ -1212,16 +1216,31 @@ function trustEntriesOf(projects, scenario) {
   const dir = path.join(projects, scenario.name);
   const project = projectOf(projects, scenario);
   const trust = scenario.trust || 'trusted';
+  if (typeof trust !== 'string' && !scenario.subproject) throw new Error(`${scenario.name}: a trust level per directory needs a subproject`);
   const entries = typeof trust === 'string'
     ? [...new Set([dir, project])].map((target) => [target, trust])
     : [[dir, trust.scenarioDir], [project, trust.project]];
   return entries.filter(([, level]) => level !== 'none');
 }
 
+function trustTableLines(entries) {
+  return entries.flatMap(([dir, level]) => [`[projects.${tomlString(dir)}]`, `trust_level = ${tomlString(level)}`, '']);
+}
+
+function trustNoteOf(scenario) {
+  const trust = scenario.trust || 'trusted';
+  if (typeof trust === 'string') return TRUST_NOTES[trust] || null;
+  if (trust.project === 'trusted' && trust.scenarioDir === 'trusted') return null;
+  return `the project is ${TRUST_STATES[trust.project]}, the scenario directory is ${TRUST_STATES[trust.scenarioDir]}`;
+}
+
 function trustLevelIn(text, dir) {
   const lines = text.split('\n');
   const start = lines.findIndex((line) => line.trim() === `[projects.${tomlString(dir)}]`);
-  if (start === -1) return 'absent';
+  if (start === -1) {
+    const keys = [`"${dir}"`, `'${dir}'`];
+    return lines.some((line) => /^\s*\[/.test(line) && keys.some((key) => line.includes(key))) ? null : 'absent';
+  }
   for (const line of lines.slice(start + 1)) {
     if (/^\s*\[/.test(line)) break;
     const match = /^\s*trust_level\s*=\s*"([^"]*)"/.exec(line);
@@ -1234,7 +1253,7 @@ function projectTrustAfter(ctx, project) {
   try {
     return { project: trustLevelIn(fs.readFileSync(configFile(ctx), 'utf8'), project) };
   } catch {
-    return { project: 'unreadable' };
+    return { project: null };
   }
 }
 
@@ -1522,7 +1541,8 @@ function conditionsOf(ctx, selected, native) {
   const scenarioOverrides = {};
   for (const scenario of selected) {
     const list = [...overridesOf(ctx, scenario).map(sanitizeOverride), ...(scenario.notes || [])];
-    if (typeof scenario.trust === 'string' && TRUST_NOTES[scenario.trust]) list.push(TRUST_NOTES[scenario.trust]);
+    const trustNote = trustNoteOf(scenario);
+    if (trustNote) list.push(trustNote);
     if (scenario.bypassTrust === false) list.push('without --dangerously-bypass-hook-trust');
     if (scenario.setup === grantTrust) list.push('hooks trusted through config/batchWrite before the run');
     if (list.length) scenarioOverrides[scenario.name] = list;
@@ -1537,6 +1557,7 @@ function conditionsOf(ctx, selected, native) {
     scenarioOverrides,
     modelProvider: 'local Responses-API mock',
     network: 'HTTP(S) and ALL proxy variables point at a closed loopback port with loopback exempt; clients that ignore them are not isolated',
+    projectTrust: 'every scenario directory and project has trust_level = "trusted" in config.toml unless a scenario override says otherwise',
     execHookTrust: 'bypassed with --dangerously-bypass-hook-trust unless a scenario override says otherwise',
     appServerHookTrust: 'measured, then granted through config/batchWrite',
     launcher: native.packageRoot ? 'npm package' : 'native binary',
@@ -1701,4 +1722,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, makeResponder, orderedScenarios, controlOf, expectOf, baseEnv, sessionIdFrom, agentIdFrom, runProcess, reviewerProfileRole, conditionsOf, trustEntriesOf, trustLevelIn, spawnSequence, SCENARIOS };
+module.exports = { parseArgs, makeResponder, orderedScenarios, controlOf, expectOf, baseEnv, sessionIdFrom, agentIdFrom, runProcess, reviewerProfileRole, conditionsOf, trustEntriesOf, trustTableLines, trustLevelIn, spawnSequence, rolesOfSpawns, SCENARIOS };

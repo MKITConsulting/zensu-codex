@@ -31,24 +31,7 @@
         "agents.config-role.config_file=\"<path>\""
       ],
       "roles-untrusted-project": [
-        "the project is marked untrusted"
-      ],
-      "roles-no-trust-entry": [
         "the project has no trust entry"
-      ],
-      "project-roles-untrusted": [
-        "the project is marked untrusted"
-      ],
-      "project-roles-parent": [
-        "the project is a subdirectory of the scenario directory; the project is trusted, the scenario directory is trusted"
-      ],
-      "project-roles-parent-git": [
-        "the project is a subdirectory of the scenario directory; the project is trusted, the scenario directory is trusted",
-        "the scenario directory is a git repository"
-      ],
-      "project-roles-parent-git-untrusted": [
-        "the project is a subdirectory of the scenario directory; the project is trusted, the scenario directory is marked untrusted",
-        "the scenario directory is a git repository"
       ],
       "permission-request": [
         "approval_policy=\"on-request\"",
@@ -94,6 +77,7 @@
     },
     "modelProvider": "local Responses-API mock",
     "network": "HTTP(S) and ALL proxy variables point at a closed loopback port with loopback exempt; clients that ignore them are not isolated",
+    "projectTrust": "every scenario directory and project has trust_level = \"trusted\" in config.toml unless a scenario override says otherwise",
     "execHookTrust": "bypassed with --dangerously-bypass-hook-trust unless a scenario override says otherwise",
     "appServerHookTrust": "measured, then granted through config/batchWrite",
     "launcher": "npm package"
@@ -1313,7 +1297,18 @@
       "unverified": "not measured on this version: the spawn-code-names scenario was added after this recording"
     },
     "projectRoles": {
-      "unverified": "not measured on this version: the project role scenarios were added after this recording"
+      "mainThreadSpawn": {
+        "unverified": "not measured on this version: the probe began deriving it from the roles-classic and roles-code runs after this recording, and the raw runs are not kept"
+      },
+      "trustedProject": {
+        "unverified": "not measured on this version: the project role scenarios were added after this recording"
+      },
+      "untrustedProject": {
+        "unverified": "not measured on this version: the project role scenarios were added after this recording"
+      },
+      "parentDirectory": {
+        "unverified": "not measured on this version: the project role scenarios were added after this recording"
+      }
     }
   },
   "gate": {

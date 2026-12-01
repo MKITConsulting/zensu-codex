@@ -554,8 +554,14 @@ function trustView(run) {
     spawnsProjectRole: startedRoles(run).includes('project-role'),
     projectInstructionsApplied: roleMarkers(run).includes(ROLES['project-role']),
     sameNameWinner: twinWinner(run),
-    trustAfterRun: run.trustAfter && typeof run.trustAfter.project === 'string' ? run.trustAfter.project : unverified('the run recorded no trust level after it ended'),
+    trustAfterRun: trustAfterRunOf(run),
   };
+}
+
+function trustAfterRunOf(run) {
+  if (!run.trustAfter) return unverified('the run recorded no trust level after it ended');
+  if (typeof run.trustAfter.project !== 'string') return unverified('config.toml could not be read after the run, or held the project in a form the probe does not parse');
+  return run.trustAfter.project;
 }
 
 function deriveAgentRoles(r, fsModule) {
@@ -1344,16 +1350,20 @@ function instructionsOf(body, expected) {
   return found.length === 1 && found[0] === expected ? 'own' : 'other';
 }
 
+function spawnAccepted(text) {
+  const parsed = parseJson(text);
+  return Boolean(parsed && typeof parsed.task_name === 'string');
+}
+
 function roleSpawnView(run, key) {
   const spawn = ROLE_SPAWNS[key];
   const text = callOutput(run, spawn.callId, 'root');
   if (text === null) return unverified('the spawn produced no output');
-  const parsed = parseJson(text);
-  if (!parsed || typeof parsed.task_name !== 'string') {
+  if (!spawnAccepted(text)) {
     const refusal = spawn.agentType ? text.split(spawn.agentType).join('<agent_type>') : text;
     return { accepted: false, refusal: refusal.slice(0, 160) };
   }
-  const child = spawnedChild(run, `${spawn.message}:`);
+  const child = spawnedChild(run, spawn.childMarker);
   if (!child) return { accepted: true, agentType: 'not-observed', instructions: unverified('no subagent request carried the spawn message') };
   const start = hooksOf(run, 'SubagentStart').find((hook) => hook.payload.agent_id === child.client_metadata.thread_id);
   return {
@@ -1491,6 +1501,7 @@ module.exports = {
   toolsOfBody,
   findTool,
   outputOfCall,
+  spawnAccepted,
   envLines,
   classifyValue,
 };

@@ -192,8 +192,8 @@ the schema extractor and its binary resolution, the reviewer role rewrite, the
 trust entries each scenario writes and the reader of the trust level a run
 leaves, the spawn sequence of the project role scenarios, that
 leaves without their source scenario read `unverified`, that each recorded
-`conditions` matches the scenario table, and that the scenario order runs every
-untrusted-hook scenario before the first trust grant.
+`conditions` matches the scenario table as that recording ran it, and that the
+scenario order runs every untrusted-hook scenario before the first trust grant.
 
 The live probe needs a Codex binary and takes a little over three minutes per
 version on an Apple Silicon Mac, so it runs on demand: after every Codex upgrade

@@ -126,27 +126,30 @@ const TWIN_ROLE = { name: 'twin-role', home: 'PROBE_TWIN_HOME_MARKER', project: 
 const TOOLS_ROLE = { name: 'tools-role', marker: 'PROBE_TOOLS_ROLE_MARKER' };
 
 const PROJECT_ROLES = {
-  fieldName: { name: 'field-a', file: 'stem-a.toml', marker: 'PROBE_FIELD_NAME_ROLE_MARKER' },
-  withoutName: { name: null, file: 'unnamed-role.toml', marker: 'PROBE_WITHOUT_NAME_ROLE_MARKER' },
-  subdirectory: { name: 'nested-role', file: 'sub/nested-role.toml', marker: 'PROBE_SUBDIRECTORY_ROLE_MARKER' },
-  replacedDefault: { name: 'default', file: 'default.toml', marker: 'PROBE_REPLACED_DEFAULT_ROLE_MARKER' },
-  configTable: { name: 'table-role', table: 'table-role.toml', marker: 'PROBE_CONFIG_TABLE_ROLE_MARKER' },
-  projectControl: { name: 'child-role', file: 'child-role.toml', marker: 'PROBE_CHILD_ROLE_MARKER' },
-  parentAgentsDirectory: { name: 'parent-role', file: 'parent-role.toml', marker: 'PROBE_PARENT_AGENTS_ROLE_MARKER' },
-  parentConfigTable: { name: 'parent-table-role', table: 'parent-table-role.toml', marker: 'PROBE_PARENT_TABLE_ROLE_MARKER' },
+  fieldName: { name: 'field-a', at: 'project', file: 'stem-a.toml', marker: 'PROBE_FIELD_NAME_ROLE_MARKER' },
+  withoutName: { name: null, at: 'project', file: 'unnamed-role.toml', marker: 'PROBE_WITHOUT_NAME_ROLE_MARKER' },
+  subdirectory: { name: 'nested-role', at: 'project', file: 'sub/nested-role.toml', marker: 'PROBE_SUBDIRECTORY_ROLE_MARKER' },
+  replacedDefault: { name: 'default', at: 'project', file: 'default.toml', marker: 'PROBE_REPLACED_DEFAULT_ROLE_MARKER' },
+  configTable: { name: 'table-role', at: 'project', table: 'table-role.toml', marker: 'PROBE_CONFIG_TABLE_ROLE_MARKER' },
+  projectControl: { name: 'child-role', at: 'project', file: 'child-role.toml', marker: 'PROBE_CHILD_ROLE_MARKER' },
+  parentAgentsDirectory: { name: 'parent-role', at: 'parent', file: 'parent-role.toml', marker: 'PROBE_PARENT_AGENTS_ROLE_MARKER' },
+  parentConfigTable: { name: 'parent-table-role', at: 'parent', table: 'parent-table-role.toml', marker: 'PROBE_PARENT_TABLE_ROLE_MARKER' },
 };
 
 const PROJECT_LAYOUT = { subproject: 'project', roleConfigDir: 'probe-roles' };
 
 function roleSpawn(key, agentType, role) {
   const snake = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  const message = `PROBE_ROLE_SPAWN_${snake.toUpperCase()}`;
   return {
     agentType,
     role,
     taskName: `role_${snake}`,
     callId: `call_probe_role_${snake}`,
     waitId: `call_probe_role_${snake}_wait`,
-    message: `PROBE_ROLE_SPAWN_${snake.toUpperCase()}`,
+    message,
+    childMarker: `${message}:`,
+    prompt: `${message}: reply and finish.`,
   };
 }
 

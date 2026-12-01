@@ -26,8 +26,9 @@ process that outlived Codex. The recorded results are machine-written:
   gained the `collaborationlist_agents` tool the new scenario calls; recorded
   again on 2026-11-30 with the project role scenarios, every other fact
   unchanged except the untrusted project's roles: `roles-untrusted-project` now
-  marks its project untrusted, and its earlier run without a trust entry, in all
-  three files, is recorded as `agentRoles.projectWithoutTrustEntry`)
+  marks its project untrusted; 0.157.1 and 0.163.0 record their earlier run of
+  it, which had no trust entry, as `agentRoles.projectWithoutTrustEntry`, and
+  0.166.0 records that fact from the new `roles-no-trust-entry` run)
 
 Every question row below ends in a hidden `facts` comment that names the recorded
 facts it rests on, as `path=value` pairs. CI resolves each pair in every results
