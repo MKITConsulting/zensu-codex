@@ -78,6 +78,14 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.11.10] - 2026-12-03
+
+### Fixed
+
+- **workflow**: Defer the workflow question until the first code edit (#121)
+- **session-control**: Recover missing workflow state in open chats (#120)
+
 ## [0.11.9] - 2026-12-01
 
 ### Changed
