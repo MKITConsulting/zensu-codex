@@ -18,8 +18,9 @@ End-to-end reference for the Zensu main-thread TDD workflow that drives strict R
 Use the Skill tool with skill='zensu:tdd' and the feature spec as input
 ```
 
-Codex has no plan-approval event. Its trusted primer and `AGENTS.md` convention
-ask before implementation; `/zensu:implement` also invokes the skill in Step 3.
+Codex asks for an open workflow choice immediately before the first code edit.
+Its session primer and prompt reminder allow read-only research and planning
+before then. `/zensu:implement` also invokes the skill in Step 3.
 
 **Inputs.**
 
