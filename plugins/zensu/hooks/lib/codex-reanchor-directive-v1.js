@@ -18,6 +18,11 @@ function reanchorRequest(prompt) {
   return words[2] === DISCARD_OPEN_WORK ? { discardOpenWork: true } : null;
 }
 
+function recoveryRequest(prompt) {
+  if (typeof prompt !== 'string' || prompt.length > MAX_DIRECTIVE_LENGTH) return null;
+  return /^zensu recover-session --(restore|start-fresh)$/.exec(prompt.trim())?.[1] ?? null;
+}
+
 module.exports = {
   REANCHOR_DIRECTIVE,
   DISCARD_OPEN_WORK,
@@ -25,4 +30,5 @@ module.exports = {
   REANCHOR_HINT,
   projectMismatch,
   reanchorRequest,
+  recoveryRequest,
 };

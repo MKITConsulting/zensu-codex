@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const core = require('./session-control-core-v1.js');
 const principals = require('./codex-principal-v1.js');
+const { recoveryHint, renderMainContext } = require('./codex-session-adopt-v1.js');
 
 const MAX_PAYLOAD_BYTES = 1024 * 1024;
 
@@ -165,16 +166,6 @@ function rejectSourceRevisionOverride() {
   }
 }
 
-function renderMainContext(context, sessionId) {
-  const key = core.sessionKey(sessionId);
-  return [
-    core.renderMainContext(context),
-    `ZENSU_SESSION_KEY=${key}`,
-    'Export this exact injected key in every model-issued root-dependent shell command.',
-    'CODEX_THREAD_ID is never a Session Control selector; do not supply or discover it.',
-  ].join(' ');
-}
-
 function main() {
   const payload = readPayload();
   const pluginRoot = authoritativePluginRoot();
@@ -199,10 +190,14 @@ function main() {
       pluginRoot,
       pluginData: controlRoot,
       supersedeInstallation: true,
-    });
-    core.initializeWorkflowState({
-      projectRoot: context.project_root,
-      sessionId: payload.session_id,
+      prepareNew() {
+        core.initializeWorkflowState({ projectRoot, sessionId: payload.session_id });
+      },
+      prepareExisting() {
+        const result = core.inspectWorkflowState({ projectRoot, sessionId: payload.session_id });
+        if (result.state === 'missing') fail(recoveryHint(result.file));
+        if (result.state !== 'present') throw result.error;
+      },
     });
   } else {
     context = core.readContext({

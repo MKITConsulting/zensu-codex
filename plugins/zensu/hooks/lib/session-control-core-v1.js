@@ -243,13 +243,16 @@ function readRegularFile(file, maxBytes = MAX_JSON_BYTES) {
   return readRegularFileSnapshot(file, maxBytes).data;
 }
 
-function readJson(file) {
-  const data = readRegularFile(file);
+function parseJson(data, file) {
   try {
     return JSON.parse(data.toString('utf8'));
   } catch {
     fail(`invalid JSON: ${file}`);
   }
+}
+
+function readJson(file) {
+  return parseJson(readRegularFile(file), file);
 }
 
 function manifestPath(pluginRoot, host) {
@@ -802,11 +805,17 @@ function supersedeContext(file, options) {
   const existing = readJson(file);
   const expected = buildContext({ ...options, createdAt: existingCreatedAt(existing) });
   if (JSON.stringify(contextComparable(existing)) === JSON.stringify(contextComparable(expected))) {
-    return validateContext(existing, options.host);
+    const context = validateContext(existing, options.host);
+    options.prepareExisting?.(context);
+    return context;
   }
   if (!sameContextIdentity(existing, expected)) {
     fail('immutable session context mismatch');
   }
+  if (options.expectedPluginRoot && existing.plugin_root !== options.expectedPluginRoot) {
+    fail('session installation changed during recovery; retry the request');
+  }
+  options.prepareExisting?.(expected);
   atomicReplaceJson(file, expected);
   return expected;
 }
@@ -831,8 +840,12 @@ function registerContext(options) {
       return existing;
     }
 
+    if (options.expectedPluginRoot) fail('session record is missing during recovery');
     const context = buildContext(options);
     atomicCreateJson(file, context);
+    // Retain the binding if initialization fails so later hooks can diagnose
+    // the unsafe or missing workflow in its original project.
+    options.prepareNew?.(context);
     return context;
   });
 }
@@ -1253,6 +1266,10 @@ function atomicWriteJson(file, value) {
 }
 
 function atomicCreateJson(file, value) {
+  return atomicCreateFile(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function atomicCreateFile(file, bytes, purpose = '') {
   const parent = path.dirname(file);
   const parentBefore = fs.lstatSync(parent);
   if (parentBefore.isSymbolicLink() || !parentBefore.isDirectory()) {
@@ -1260,12 +1277,12 @@ function atomicCreateJson(file, value) {
   }
   const temporary = path.join(
     parent,
-    `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.candidate`,
+    `.${path.basename(file)}.${purpose}${process.pid}.${crypto.randomBytes(8).toString('hex')}.candidate`,
   );
   let descriptor;
   try {
     descriptor = fs.openSync(temporary, 'wx', 0o600);
-    fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+    fs.writeFileSync(descriptor, bytes);
     fs.fsyncSync(descriptor);
     fs.closeSync(descriptor);
     descriptor = undefined;
@@ -1443,6 +1460,83 @@ function initializeWorkflowState(options) {
   });
 }
 
+// A crash after link() but before unlink() leaves exactly two names for one
+// inode. Only the recovery writer uses this prefix. Discovery never writes.
+function pendingRecoveryCandidate({ projectRoot, sessionId }) {
+  const paths = workflowStatePaths(projectRoot, sessionId);
+  if (workflowDirectoryEntries(paths).some(entry => inspectWorkflowPath(entry))) return null;
+  const statOptions = { bigint: true, throwIfNoEntry: false };
+  const target = fs.lstatSync(paths.file, statOptions);
+  if (!target?.isFile() || target.nlink !== 2n || target.ino === 0n || target.size > MAX_JSON_BYTES) return null;
+  const names = fs.readdirSync(paths.stateDirectory);
+  const basename = path.basename(paths.file);
+  if (!names.includes(basename)) return null;
+  const prefix = `.${basename}.recover-`;
+  for (const name of names) {
+    if (!name.startsWith(prefix)) continue;
+    const match = /^(restore|start-fresh)\.[0-9]+\.[a-f0-9]{16}\.candidate$/.exec(name.slice(prefix.length));
+    if (!match) continue;
+    const file = path.join(paths.stateDirectory, name);
+    const candidate = fs.lstatSync(file, statOptions);
+    if (candidate?.isFile() && candidate.nlink === 2n && candidate.dev === target.dev && candidate.ino === target.ino) {
+      return { file, mode: match[1] };
+    }
+  }
+  return null;
+}
+
+function rebuiltBaseline(key, ts) {
+  const initial = workflowBaseline();
+  initial.history.push({ step: '', phase: 'BASELINE_REBUILT', ts, reason: 'User confirmed loss of the previous workflow state.' });
+  return stampWorkflowState(initial, key, 'idle', 'baseline-rebuilt', ts, 0);
+}
+
+// The caller holds the installation record lock. All workflow writers then take
+// the same state lock. Publish only into an empty slot, including on retry.
+function recoverWorkflowState({ projectRoot, sessionId, mode }) {
+  if (mode !== 'restore' && mode !== 'start-fresh') fail('unknown workflow recovery mode');
+  const key = sessionKey(sessionId);
+  const paths = workflowStatePaths(projectRoot, key);
+  return withFileLock(ensureWorkflowStateDirectory(paths), `state-${key}`, () => {
+    requireWorkflowPaths(workflowDirectoryEntries(paths));
+    const target = inspectWorkflowPath(workflowFileEntry(paths));
+    if (!target) {
+      validateWorkflowState(readJson(paths.file), key);
+      return 'present';
+    }
+    let pending;
+    let published;
+    if (target.state !== 'missing') {
+      pending = pendingRecoveryCandidate({ projectRoot, sessionId });
+      if (!pending || pending.mode !== mode) throw target.error;
+      published = readRegularFileSnapshot(paths.file, MAX_JSON_BYTES, false, true).data;
+    }
+    const backup = `${paths.file}.backup`;
+    const source = inspectWorkflowPath([backup, 'workflow backup', false]);
+    if (source && source.state !== 'missing') throw source.error;
+    let bytes;
+    if (mode === 'restore') {
+      if (source) fail('stage the original session document at the indicated .backup path first');
+      bytes = readRegularFile(backup);
+      validateWorkflowState(parseJson(bytes, backup), key);
+    } else {
+      if (!source) fail('a staged backup exists; restore it, or move an unusable backup aside for inspection before choosing --start-fresh');
+      const ts = published ? validateWorkflowState(parseJson(published, paths.file), key).updated_at : nowIso();
+      bytes = Buffer.from(`${JSON.stringify(rebuiltBaseline(key, ts), null, 2)}\n`);
+    }
+    if (pending) {
+      if (!published.equals(bytes) || pendingRecoveryCandidate({ projectRoot, sessionId })?.file !== pending.file) {
+        fail('interrupted recovery does not match the requested document');
+      }
+      fs.unlinkSync(pending.file);
+      if (!readRegularFile(paths.file).equals(bytes)) fail('recovered workflow changed during publication');
+    } else {
+      atomicCreateFile(paths.file, bytes, `recover-${mode}.`);
+    }
+    return mode === 'restore' ? 'restored' : 'rebuilt';
+  });
+}
+
 function transitionWorkflowState(options) {
   return mutateWorkflowState(options, (state) => state);
 }
@@ -1519,6 +1613,7 @@ function writeSessionFile(options) {
 
 function readWorkflowState(options) {
   const workflow = inspectWorkflowState(options);
+  if (workflow.state === 'missing') throw Object.assign(workflow.error, { missingWorkflowFile: workflow.file });
   if (workflow.state !== 'present') throw workflow.error;
   return workflow.document;
 }
@@ -1670,6 +1765,8 @@ module.exports = {
   reviewWindowOpen,
   discardOpenWork,
   initializeWorkflowState,
+  recoverWorkflowState,
+  pendingRecoveryCandidate,
   mutateWorkflowState,
   transitionWorkflowState,
   resetReviewBudget,

@@ -6,7 +6,7 @@ const { execFileSync } = require('node:child_process');
 const core = require('./session-control-core-v1.js');
 const { copyChoice } = require('./workflow-choice-v1.js');
 const adoption = require('./codex-session-adopt-v1.js');
-const { REANCHOR_DIRECTIVE, DISCARD_OPEN_WORK, reanchorRequest } = require('./codex-reanchor-directive-v1.js');
+const { REANCHOR_DIRECTIVE, DISCARD_OPEN_WORK, reanchorRequest, recoveryRequest } = require('./codex-reanchor-directive-v1.js');
 
 const GIT_TIMEOUT_MS = 2000;
 const NOTICE_EVENTS = new Set(['UserPromptSubmit']);
@@ -317,14 +317,20 @@ function movedNotice(options, anchoredRoot) {
   return `${where} The anchor cannot move there because ${reanchorRefusalText(verdict)}. Start a new chat in this directory to continue the Zensu workflow. Tell the user this.`;
 }
 
-function promptNotice(options) {
-  const verdict = adoption.adoptForHook(options);
-  if (verdict.reason === REFUSALS.ALREADY_SERVED) return movedNotice(options, verdict.context.project_root);
+function promptNotice(options, recoveryMode) {
+  const verdict = adoption.adoptForHook(options, recoveryMode);
+  if (recoveryMode && verdict.context && (verdict.adopted || verdict.reason === REFUSALS.ALREADY_SERVED)) {
+    const notice = adoption.adoptionNotice(verdict) || 'This chat already has a valid workflow document.';
+    return `${notice}\n${adoption.renderMainContext(verdict.context, options.sessionId)}`;
+  }
+  if (verdict.reason === REFUSALS.ALREADY_SERVED) {
+    return movedNotice(options, verdict.context.project_root);
+  }
   if (verdict.reason === REFUSALS.FOREIGN_PROJECT) {
     const bound = adoption.boundRecord(options);
     if (bound.record) return movedNotice(options, bound.record.project_root);
   }
-  return adoption.adoptionNotice(verdict);
+  return adoption.adoptionNotice(verdict) || (recoveryMode ? 'No recoverable Session Control record was found for this chat.' : null);
 }
 
 function directiveNotice(options) {
@@ -372,13 +378,15 @@ function main(argv) {
     return;
   }
   const request = reanchorRequest(payload.prompt);
+  const recovery = recoveryRequest(payload.prompt);
   let notice;
   try {
-    notice = request ? directiveNotice({ ...options, discardOpenWork: request.discardOpenWork }) : promptNotice(options);
+    notice = request ? directiveNotice({ ...options, discardOpenWork: request.discardOpenWork }) : promptNotice(options, recovery);
   } catch (error) {
     process.stderr.write(`zensu session-control ${request ? 're-anchor' : 're-bind'} failed: ${error.message}\n`);
-    if (!request) return;
-    notice = reanchorFailureNotice(options, error);
+    if (recovery) notice = `Session recovery could not complete: ${error.message}. Send another message to check the current state.`;
+    else if (request) notice = reanchorFailureNotice(options, error);
+    else return;
   }
   if (!notice) return;
   process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: notice } })}\n`);

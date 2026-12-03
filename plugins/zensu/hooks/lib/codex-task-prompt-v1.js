@@ -2,7 +2,7 @@
 'use strict';
 
 const fs = require('node:fs');
-const { reanchorRequest } = require('./codex-reanchor-directive-v1.js');
+const { reanchorRequest, recoveryRequest } = require('./codex-reanchor-directive-v1.js');
 
 function taskPrompt(raw) {
   let prompt = '';
@@ -12,7 +12,7 @@ function taskPrompt(raw) {
   } catch {
     return '';
   }
-  return reanchorRequest(prompt) ? '' : prompt;
+  return reanchorRequest(prompt) || recoveryRequest(prompt) ? '' : prompt;
 }
 
 function readStdin() {
