@@ -34,6 +34,7 @@ const WORKFLOW_RESERVED_FIELDS = new Set([
   'actor',
 ]);
 const SESSION_FILE_KINDS = Object.freeze({
+  'workflow-choice': Object.freeze({ extension: '.json', label: 'session workflow choice' }),
   'zen-mode': Object.freeze({ extension: '.json', label: 'zen-mode marker' }),
   'zen-presentation': Object.freeze({ extension: '.json', label: 'zen presentation cache' }),
   'context-nudge': Object.freeze({ extension: '.txt', label: 'context-nudge state' }),
@@ -1432,6 +1433,10 @@ function describeOpenWork(state) {
   return '';
 }
 
+function reviewWindowOpen(state) {
+  return state.active === true && state.implComplete === true && state.chainDone !== true;
+}
+
 function discardOpenWork(state) {
   const reset = workflowBaseline();
   for (const field of WORKFLOW_DISCARD_KEEPS) delete reset[field];
@@ -1757,6 +1762,7 @@ module.exports = {
   stampWorkflowState,
   workflowBaseline,
   describeOpenWork,
+  reviewWindowOpen,
   discardOpenWork,
   initializeWorkflowState,
   recoverWorkflowState,

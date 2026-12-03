@@ -1,11 +1,11 @@
 # Zensu for Codex
 
-![version](https://img.shields.io/badge/version-0.11.4-blue)
+![version](https://img.shields.io/badge/version-0.11.9-blue)
 ![license](https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-green)
 
 **Product Lifecycle Manager — features as first-class citizens, for the [OpenAI Codex CLI](https://developers.openai.com/codex/).**
 
-`zensu-codex` is the [Zensu](https://zensu.dev) Product Lifecycle Manager packaged as a native plugin for the [OpenAI Codex CLI](https://developers.openai.com/codex/). It delivers feature tracking, strict RED→GREEN TDD with a phase-gated edit guard, a five-perspective code-review chain, security reviews, release-readiness gating, and greenfield/brownfield onboarding — as a Codex plugin: a `.codex-plugin/plugin.json` manifest, `skills/`, `agents/` (subagents), and `hooks/`, installed through Codex's native plugin system. The plugin drives Zensu through the typed [`zensu` CLI](https://zensu.dev) (≥ 0.2.0); the hosted MCP server stays live for the Zensu web app's own assistant but is no longer wired into the plugin. Per-release changes are tracked in [CHANGELOG.md](CHANGELOG.md).
+`zensu-codex` is the [Zensu](https://zensu.dev) Product Lifecycle Manager packaged as a native plugin for the [OpenAI Codex CLI](https://developers.openai.com/codex/). It delivers feature tracking, strict RED→GREEN TDD with a phase-gated edit guard on request (vanilla implementation is the default; opt in with `hooks.tddImplementation=true`), a five-perspective code-review chain, security reviews, release-readiness gating, and greenfield/brownfield onboarding — as a Codex plugin: a `.codex-plugin/plugin.json` manifest, `skills/`, `agents/` (subagents), and `hooks/`, installed through Codex's native plugin system. The plugin drives Zensu through the typed [`zensu` CLI](https://zensu.dev) (≥ 0.2.0); the hosted MCP server stays live for the Zensu web app's own assistant but is no longer wired into the plugin. Per-release changes are tracked in [CHANGELOG.md](CHANGELOG.md).
 
 > **Status:** installable from the GitHub marketplace below. Its production
 > source is pinned to the immutable tag matching the plugin version; ordinary
@@ -56,8 +56,9 @@ Three layers of behavior:
    `$zensu-ghost-scan` (brownfield) / hybrid workflows. The neutral
    `zensu-plm` subagent may advise from project files, but never receives CLI,
    Session Control, shell, or workflow-mutation authority.
-2. **Implementation (how, securely):** `$zensu-tdd` — strict RED→GREEN TDD,
-   enforced by a PreToolUse phase-gate, followed by a five-perspective review chain.
+2. **Implementation (how, securely):** `$zensu-tdd` — vanilla implementation by
+   default; strict RED→GREEN TDD, enforced by a PreToolUse phase-gate, on request
+   (`hooks.tddImplementation=true`); a five-perspective review chain follows either way.
 3. **Tracking (progress):** a web dashboard (outside this repo) fed by the same Zensu backend.
 
 ---
@@ -131,8 +132,9 @@ flowchart TD
 
 ## Requirements
 
-- **Zensu CLI ≥ 0.2.0** (`zensu --version`) on `PATH` — the plugin drives Zensu
-  through it. Install: `curl -fsSL https://zensu.dev/install.sh | sh`, then
+- **Zensu CLI 0.22.0 or later** (`zensu --version`) on `PATH` — the plugin drives
+  Zensu through it, and automatic work capture names that minimum when the CLI is
+  missing or too old. Install: `curl -fsSL https://zensu.dev/install.sh | sh`, then
   `zensu auth login`.
 - **Codex CLI 0.144.1** (`codex --version`) is the validated and eval-pinned
   host version for the current plugin/session-control contract.
@@ -158,21 +160,25 @@ codex plugin marketplace add MKITConsulting/zensu-codex
 codex /plugins            # select "Zensu" -> Install
 
 # 4. Enable + trust the lifecycle hooks (TDD gate, witness, stop-enforcer, banner)
-codex --enable plugin_hooks   # eval-pinned 0.144.1 only; for 0.157.1 and 0.163.0 see the heads-up below
+codex --enable plugin_hooks   # eval-pinned 0.144.1 only; for 0.157.1, 0.163.0 and 0.166.0 see the heads-up below
 codex /hooks                  # review -> Trust the zensu hooks
 
-# 5. Codex 0.157.1 and 0.163.0: install the subagent roles where Codex finds them
+# 5. Codex 0.157.1, 0.163.0 and 0.166.0: install the subagent roles where Codex finds them
 mkdir -p "${CODEX_HOME:-$HOME/.codex}/agents"
 cp "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/zensu/zensu/<version>/agents/*.toml "${CODEX_HOME:-$HOME/.codex}/agents/"
 ```
 
 Installing the plugin registers its components straight from
 `.codex-plugin/plugin.json`: the 14 skills and the lifecycle hooks
-(`hooks/hooks.json`). Codex 0.157.1 and 0.163.0 do not load a plugin's `agents/`
-directory, so step 5 copies the 3 subagent roles into `$CODEX_HOME/agents/`
+(`hooks/hooks.json`). Codex 0.157.1, 0.163.0 and 0.166.0 do not load a plugin's
+`agents/` directory, so step 5 copies the 3 subagent roles into `$CODEX_HOME/agents/`
 (`CODEX_HOME` defaults to `~/.codex`); `<version>` is the installed plugin version
 (`ls "${CODEX_HOME:-$HOME/.codex}/plugins/cache/zensu/zensu/"`). The copies do not
-follow plugin updates, so repeat step 5 after every update.
+follow plugin updates, so repeat step 5 after every update. A role of the same name
+in the `.codex/agents/` of a project Codex trusts wins over its copy, so
+`$zensu-tdd` does not bind a reviewer role that the `.codex` of the directory
+Codex runs in, or of any directory above it, shadows; see
+[Subagents](#subagents).
 Zensu data access goes through the `zensu` CLI you installed in step 1 — the
 hosted MCP server is no longer wired into the plugin. Restart Codex (or open a
 new session) afterward.
@@ -213,12 +219,12 @@ has every Zensu hook off.
 > environment, which the hook scripts use to resolve the plugin root. See the
 > capability matrix below.
 >
-> **On Codex 0.157.1 and 0.163.0** plugin hooks ran with no `[features]` table in
-> `config.toml` at all, measured in one `codex exec` run with
-> `--dangerously-bypass-hook-trust`; a trusted run without the table is not
+> **On Codex 0.157.1, 0.163.0 and 0.166.0** plugin hooks ran with no `[features]`
+> table in `config.toml` at all, measured on each version in one `codex exec` run
+> with `--dangerously-bypass-hook-trust`; a trusted run without the table is not
 > measured yet. Untrusted plugin hooks did not run in `codex exec` or in the app
 > server, so the `/hooks` trust step stays required. The statements about these
-> two versions in this README come from the recorded host probe; see
+> three versions in this README come from the recorded host probe; see
 > [docs/codex-port.md](https://github.com/MKITConsulting/zensu-codex/blob/main/docs/codex-port.md).
 
 ---
@@ -280,9 +286,9 @@ Invoke with `$name` (or via the `/skills` menu). Each is a `SKILL.md` with YAML
 | `$zensu-bootstrap` | Greenfield: create product + vision, decompose into components/features, post-bootstrap setup. |
 | `$zensu-ghost-scan` | Brownfield: scan a repo for features (multi-lens), apply, discover journeys, seat a v1 baseline. |
 | `$zensu-implement` | Implement a tracked feature end-to-end (context → TDD → link artifacts → revision → validate). |
-| `$zensu-tdd` | The heart: strict RED→IMPL→GREEN, phase-gated, with a guaranteed review chain. |
+| `$zensu-tdd` | The heart: vanilla implementation by default, strict RED→IMPL→GREEN (phase-gated) on request via `hooks.tddImplementation=true`, with a guaranteed review chain. |
 | `$zensu-plan-review` | Pre-implementation gate: a tailored multi-perspective reviewer panel returns GO / REVISE / NO-GO. |
-| `$zensu-security-review` | Classify → analyze → suggest+link tests → STRIDE threat model → complete → validate. |
+| `$zensu-security-review` | Classify → analyze → suggest+link tests → STRIDE threat model → record a rejected or conditional review, or hand approval to an admin → validate. |
 | `$zensu-self-review` | Terminal self-reflection across 7 dimensions; owns the review-chain terminus. |
 | `$zensu-reset-review-limit` | Reset the auto-fix round counter and re-arm the review chain. |
 | `$zensu-pulse` | Developer journal: start/end a dev session, review activity. |
@@ -294,12 +300,12 @@ Invoke with `$name` (or via the `/skills` menu). Each is a `SKILL.md` with YAML
 
 ### Subagents
 
-Codex subagents (`agents/*.toml`), spawned explicitly when you ask Codex to use them. On Codex 0.157.1 and 0.163.0 they can be spawned by name only after install step 5 has copied them into `$CODEX_HOME/agents/`. Until then, with no role installed, Codex offers no `agent_type` choice and a spawn runs as `default`, which the capability gate treats as a neutral subagent that may edit project files.
+Codex subagents (`agents/*.toml`), spawned explicitly when you ask Codex to use them. On Codex 0.157.1, 0.163.0 and 0.166.0 they can be spawned by name only after install step 5 has copied them into `$CODEX_HOME/agents/`. Until then, with no role installed, Codex offers no `agent_type` choice and a spawn runs as `default`, which the capability gate treats as a neutral subagent that may edit project files, except during a review: from `--tdd-complete` until `--chain-done` the gate denies every tool call of every subagent, whatever its `agent_type`, so a reviewer without a bound role is as confined as a bound one, with the same code-mode limit. A role of the same name in the `.codex/agents/` of a project Codex trusts wins over the installed one, so a repository can replace a Zensu role's instructions. In the host probe's `codex exec` runs on 0.166.0 (approval `never`, sandbox `danger-full-access`, hook trust bypassed), Codex wrote `trust_level = "trusted"` for a project that had no trust entry, and a project marked untrusted contributed no role at all. `$zensu-tdd` therefore does not bind a reviewer role that the `.codex` of the directory Codex runs in, or of any directory above it, shadows: it spawns that reviewer as `default`, puts the role's instructions into its message, and names the shadowing file in its final report. The capability gate enforces this: it denies a spawn of a Zensu reviewer role that the `.codex` files of those directories define, through the `name` field of a `.toml` file anywhere under `.codex/agents/` or an `[agents.<role>]` table in `.codex/config.toml`. A project role named `default` replaces the built-in `default` as well, so during a review the gate also denies a spawn without `agent_type`, or of any other role, that such a project file defines. The host probe records those role sources and the `default` replacement on Codex 0.166.0 (see [docs/codex-port.md](https://github.com/MKITConsulting/zensu-codex/blob/main/docs/codex-port.md)). It also records why the check reads above the working directory: when Codex runs in a subdirectory of a git repository, the roles that the trusted repository root's `.codex` defines bind as well. Which directory Codex takes as that root follows its `project_root_markers` setting, which no hook can see, so `$zensu-tdd` and the gate read the `.codex` of every directory from the one Codex runs in up to the filesystem root, and may deny a role that a `.codex` outside the repository defines although Codex ignores it there; the deny names that file. Whether Codex binds a role from those files at spawn time or keeps the roles it loaded when the chat started is not measured, so a project definition you remove counts only in a new chat. A chain left open keeps the subagent deny until `$zensu-self-review` closes it or you drop the chain with `--tdd-reset`.
 
 | Agent | Role |
 |---|---|
 | `zensu-plm` | Neutral product-analysis helper. It can reason from project files, but cannot run shell/CLI/control tools or acquire `main-v1`; mutations remain in the main-thread `$zensu-*` skills. |
-| `zensu-code-reviewer` | Packet-only consolidation reviewer for conventions, bugs, architecture, tests, and security. On the eval-pinned 0.144.1 its host profile disables shell/unified-exec, web, image, multi-agent, app, goal, approval, login-shell, and inherited MCP capabilities. On 0.157.1 and 0.163.0 the same profile removes only the shell tools, and the PreToolUse capability gate denies its hooked tool calls; in code mode its outer `exec` tool fires no hook, so a code-mode reviewer is not confined yet (see the capability matrix). The main thread supplies complete relevant diff hunks, governing guidance, source excerpts, and test/build evidence. |
+| `zensu-code-reviewer` | Packet-only consolidation reviewer for conventions, bugs, architecture, tests, and security. On the eval-pinned 0.144.1 its host profile disables shell/unified-exec, web, image, multi-agent, app, goal, approval, login-shell, and inherited MCP capabilities. On 0.157.1, 0.163.0 and 0.166.0 the same profile removes only the shell tools, and the PreToolUse capability gate denies its hooked tool calls, also when it runs as `default` during a review because no role is bound; in code mode its outer `exec` tool fires no hook, so a code-mode reviewer is not confined yet (see the capability matrix). The main thread supplies complete relevant diff hunks, governing guidance, source excerpts, and test/build evidence. |
 | `zensu-review-aspect` | Packet-only single-perspective reviewer; five run in parallel for the TDD review chain. It uses the same profile and capability gate, with the same code-mode limit, and otherwise cannot discover missing evidence itself. |
 
 ### Lifecycle hooks
@@ -317,10 +323,10 @@ closed rather than exposing an opt-out flag.
 | `SubagentStart` | `session-start-session-control.sh` | Reuses the parent session record and requires its plugin root to equal the currently executing plugin copy. Exact reviewer profiles receive packet-only `reviewer-readonly-v1`; every other subagent, including built-ins and `zensu-plm`, receives neutral `host-profile-v1` with no selector or root disclosure. Only a true top-level payload without agent fields receives `main-v1`. |
 | `SessionStart` | `session-start-pulse.sh` | Prints a HEAD/branch readiness line. |
 | `SessionStart` | `session-start-banner.sh` | User-facing "Zensu PLM active" banner (fresh starts only). |
-| `SessionStart` | `session-start-primer.sh` | Model-facing orientation (plan → ask about `$zensu-tdd`). |
+| `SessionStart` | `session-start-primer.sh` | Model-facing orientation (plan → use the session’s workflow choice). |
 | `SessionStart` | `session-start-ai-work.sh` | Instructs the agent to capture an already agreed implementation goal using personal CLI OAuth, also during direct implementation. Session startup alone creates no work. |
-| `PreToolUse` (`*`) | `pre-reviewer-capability-gate.sh` | Revalidates the bound Session Control context and mandatory baseline state on every tool call; when a plugin update replaced the bound installation, a main-thread call first re-binds it under the rules of `user-prompt-session-control.sh`. It names the `/hooks` re-trust remedy when revalidation fails, and the `zensu reanchor` message when the call runs outside the bound project root. Packet-only reviewers receive no tools. Every other subagent is neutral: shell, agent, skill, MCP/control, Session Control, workflow-state, out-of-project, and unknown tools fail closed; only explicit project-bound file tools are eligible. Ambient identity markers are ignored. |
-| `PreToolUse` (`apply_patch`/`Edit`/`Write`/`MultiEdit`) | `pre-edit-tdd-reminder.sh` | **The TDD phase-gate** — denies production edits until a failing test exists. After a plugin update it first re-binds a stale record for a main-thread edit, under the rules of `user-prompt-session-control.sh`. |
+| `PreToolUse` (`*`) | `pre-reviewer-capability-gate.sh` | Revalidates the bound Session Control context and mandatory baseline state on every tool call; when a plugin update replaced the bound installation, a main-thread call first re-binds it under the rules of `user-prompt-session-control.sh`. It names the `/hooks` re-trust remedy when revalidation fails, and the `zensu reanchor` message when the call runs outside the bound project root. Packet-only reviewers receive no tools, and from `--tdd-complete` until `--chain-done` no subagent does, whatever its `agent_type`; a chain left open keeps that deny until `$zensu-self-review` closes it or the user drops it with `--tdd-reset`. Outside that review window every other subagent is neutral: shell, agent, skill, MCP/control, Session Control, workflow-state, out-of-project, and unknown tools fail closed; only explicit project-bound file tools are eligible. A main-thread spawn is denied when the `.codex` files of the project, or of any directory above it, define the role it binds: a Zensu reviewer role at any time, and any role, `default` included, during the review window; when those files cannot be read or examined, the spawn is denied too. The check reads in each of these directories the root `name` field of every `.toml` file under `.codex/agents/` and the `agents.<role>` keys of `.codex/config.toml`, and skips a `.codex` that is the Codex home itself, whose roles are the installed ones; other role sources are open gaps listed in [docs/codex-port.md](https://github.com/MKITConsulting/zensu-codex/blob/main/docs/codex-port.md). A gate that exits before it decides denies the call. Ambient identity markers are ignored. |
+| `PreToolUse` (`apply_patch`/`Edit`/`Write`/`MultiEdit`) | `pre-edit-tdd-reminder.sh` | **The TDD phase-gate** — in strict mode (`hooks.tddImplementation=true`) it denies production edits until a failing test exists; in the default vanilla mode it passes edits through (the `.zensu/state/` deny stays). After a plugin update it first re-binds a stale record for a main-thread edit, under the rules of `user-prompt-session-control.sh`. |
 | `PreToolUse` (`shell`/`Bash`/`exec_command`/`exec`) | `pre-bash-source-write-gate.sh` | Blocks raw shell writes (`>>`, `tee`, `sed -i`, `dd of=`) that clobber tracked source or escape the worktree into a sibling checkout. |
 | `PostToolUse` (`shell`/`Bash`/`exec_command`/`exec`) | `post-bash-witness.sh` | Records every shell command to a witness log (anti-hallucination evidence). |
 | `PostToolUse` (shell, edit and `write_stdin` tools) | `post-tool-zen-mode.sh` | Refreshes changed Zen presentation from validated session state before the next assistant message. Clears obsolete anchors without advancing the workflow; unchanged updates are silent. Requires native hook trust. |
@@ -329,7 +335,7 @@ closed rather than exposing an opt-out flag.
 | `UserPromptSubmit` | `user-prompt-context-auto-load.sh` | Loads the tracked context package for one explicit feature key in a main user prompt; without one, it searches candidate features for the task prose (see [automatic context](https://github.com/MKITConsulting/zensu-codex/blob/main/plugins/zensu/docs/automatic-context.md)). It stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). Disable with `hooks.contextAutoLoad: false`. |
 | `UserPromptSubmit` | `user-prompt-context-nudge.sh` | Suggests `/compact` when context occupancy crosses a threshold. |
 | `UserPromptSubmit` | `user-prompt-intent-router.sh` | On a product/planning keyword, nudges the main thread to run project-context triage and choose the appropriate `$zensu-*` skill. It stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). |
-| `UserPromptSubmit` | `user-prompt-tdd-reminder.sh` | Per-turn reminder to ask about `$zensu-tdd` before implementing code (Codex has no plan-approval event). It stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). |
+| `UserPromptSubmit` | `user-prompt-tdd-reminder.sh` | Before the first code change, Codex asks once whether to use the Zensu workflow or implement directly, unless the user has already chosen. It ends the turn while awaiting the answer. The choice survives later tasks, compaction and resume in this chat. Tell Codex to switch at any time. A new chat starts with no choice. Codex has no plan-approval event. It stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). |
 | `UserPromptSubmit` | `user-prompt-session-control.sh` | Re-binds an open chat after a plugin update. Codex fires no `SessionStart` for an open thread, so once the hooks are trusted again, the main thread's next prompt re-binds the record's installation fields to the executing copy. Like a resumed `SessionStart` it keeps every identity field, the project included; unlike it, it re-binds only to a copy of the same plugin next to the bound one and never to an older version, and it checks the workflow document before changing the binding. A missing document offers the backup-first recovery described in Troubleshooting. Unreadable or unsafe state stays blocked. It reports the result and gives the applicable recovery action on refusal. It also re-anchors a chat whose working directory moved, for example after the Codex desktop app attached a new worktree to it: every prompt from the moved directory says so, and only the user's own message `zensu reanchor` moves the record's project root there, as long as the sandbox keeps the model's shell from writing `~/.zensu/session-control`. It moves only into a registered, non-prunable worktree of the same repository (the same git common dir), at the same place in it as the old root in its own, and never into a worktree that contains the old root or another worktree. It changes the project root and nothing else, keeps the previous record beside the new one, starts a fresh workflow state in the new worktree when it has none and keeps a usable one, and refuses while the old root holds open work unless the user sends `zensu reanchor --discard-open-work`, which closes that work. When git is missing, does not answer within two seconds, or is too old for `rev-parse --path-format` or `worktree list -z`, it refuses with that reason and changes nothing; the same message retries the move once git answers. After a plugin update it re-binds the installation in the same step. Payloads with agent fields are ignored. |
 | `UserPromptSubmit` | `user-prompt-zen-mode.sh` | While zen-mode is on for the session, injects the low-noise answer contract on every main-thread prompt, closed by a `ZENSU CHAIN ANCHOR` field. The anchor comes only from the session's workflow state, read through the Session Control record: `Zensu: ▶implement ·review ·self-review` while implementing, `Zensu: ✓implement ▶review ·self-review` during review (both without `·self-review` when `hooks.selfReview` is `false`), and `none` without an armed chain, once the review has converged or the chain is closed, and on any read fault. An off phrase (`zen off`, `zen-mode off`, `turn off zen`, `stop zen`, or `normal mode` as the whole prompt) records the choice and switches the mode off. Payloads with agent fields are ignored. It is appended as its own group, so it reads `untrusted` in `/hooks` until you trust it. |
 
@@ -357,7 +363,8 @@ host-authenticated stage receipts; pathname checks alone cannot eliminate same-u
 
 ## The TDD engine
 
-`$zensu-tdd` runs strict, one-step-at-a-time RED→GREEN TDD. Each step declares
+In strict mode (opt-in via `hooks.tddImplementation=true`; vanilla is the default,
+see below), `$zensu-tdd` runs one-step-at-a-time RED→GREEN TDD. Each step declares
 its phase through the helper:
 
 ```bash
@@ -391,8 +398,8 @@ the strict gate. In vanilla mode — `--tdd-begin` reads the config ONCE, freeze
 mode into the session state (echoing `mode: vanilla`; query later with
 `zensu-log.sh --mode`), the gate passes through (the `.zensu/state/` deny stays),
 and the RED→GREEN ceremony is dropped while the evidence audits and review chain
-stay enforced. Config flips mid-session change nothing; the ask-before-implementation
-flows keep asking, worded "Zensu workflow (vanilla implementation + review chain)".
+stay enforced. A config change leaves the running workflow in its frozen mode.
+The session choice controls whether to start the workflow on the next code change.
 Beware: a project-local `.zensu/config.json` checked into a repository pre-selects
 the mode for every clone (the project file's keys deep-merge over the global
 config, so `hooks.tddImplementation` set there wins per key) — and the same file can also set
@@ -424,7 +431,7 @@ means "enabled". Copy `config.example.json` to start.
 | `hooks.pulseSession` | `true` | SessionStart HEAD/branch readiness line. |
 | `hooks.sessionBanner` | `true` | User banner + model primer on fresh starts. |
 | `hooks.intentRouter` | `true` | UserPromptSubmit nudge toward the product-planning triage on a Zensu keyword. |
-| `hooks.tddReminder` | `true` | Per-turn UserPromptSubmit reminder to ask about `$zensu-tdd` before code edits. |
+| `hooks.tddReminder` | `true` | Applies the session workflow choice before code edits and asks when it is unset. |
 | `hooks.zenMode` | `true` | Runs the zen-mode UserPromptSubmit hook. `false` stops the per-prompt contract; recorded choices stay on disk. |
 | `hooks.zenModeDefault` | `true` | What a session without a recorded zen-mode choice resolves to. `false` makes the mode opt-in through the `zen-mode` skill's `--on` verb. |
 | `context.compactionNudge` | `true` | `/compact` nudge on/off. |
@@ -534,33 +541,34 @@ honest map of what's enforced versus advisory.
 | Zensu backend access | typed `zensu` CLI (MCP server unwired) | **full** |
 | Zensu write-gate (workflow enforcement) | **not wired** (deferred) — `PreToolUse(shell)` does not fire reliably on Codex | **advisory** |
 | Skills | `skills/*/SKILL.md` (+ YAML frontmatter), invoked `$zensu-x` | **full** |
-| Subagents | `agents/*.toml`, **explicit spawn** | **partial** — no proactive auto-delegation. On 0.157.1 and 0.163.0 the plugin's `agents/` directory is not loaded; the roles work only after install step 5 copies them into `$CODEX_HOME/agents/` |
+| Subagents | `agents/*.toml`, **explicit spawn** | **partial** — no proactive auto-delegation. On 0.157.1, 0.163.0 and 0.166.0 the plugin's `agents/` directory is not loaded; the roles work only after install step 5 copies them into `$CODEX_HOME/agents/`, and a same-named role in the `.codex/agents/` of a project Codex trusts wins over the installed one |
 | Persistent instructions | `AGENTS.md` (global block) + SessionStart primer | **full** |
 | `SessionStart` hooks | exact-root record (fixed identity, installation re-bound on resume, or in an open chat by its next prompt, main-thread tool call or Stop) + mandatory revision-one baseline + banner/primer/pulse | **full** |
-| `PreToolUse` TDD gate | `apply_patch` (parse patch) + Edit/Write, **deny** | **full** |
+| `PreToolUse` TDD gate (strict mode) | `apply_patch` (parse patch) + Edit/Write, **deny** | **full** |
 | `PostToolUse` witness | `shell`/`Bash`/`exec_command`/`exec` tools (argv array normalized, `Exit code:` envelope parsed) | **full** |
 | `UserPromptSubmit` nudge | parser is Claude-transcript-shaped | **partial** — likely inert until adapted to Codex's rollout format |
 | `Stop` review backstop | `{decision:block}` re-prompt + mode-aware fix wording (see CHANGELOG 0.2.0); Codex Stop can't hard-block | **advisory** |
 | Plan-approval → ask TDD | **no host event** → `AGENTS.md` + primer convention | **advisory** |
 | Auto-fix loop | **no host event** → `$zensu-tdd` skill prose + Stop backstop | **skill-driven** |
 | Review chain (5 aspects) | `zensu-review-aspect` subagents (explicit spawn, parallel) | **partial** — parallel, but explicitly requested |
-| Reviewer capability boundary | Packet-only per-agent profile: read-only sandbox; shell/unified-exec, web, image, multi-agent, apps, goals, approvals, login shell, and inherited MCP servers disabled | **host-enforced** on 0.144.1; the version-bound `PreToolUse.agent_type` denial is additive only when the host exposes a documented non-default reviewer name; ambiguous `default` receives neutral `host-profile-v1` session context. On 0.157.1 and 0.163.0 the host enforces only the shell removal: the role's `sandbox_mode = "read-only"` does not stop writes, and `apply_patch`, the multi-agent and goal tools, `view_image`, `request_user_input` and the code-mode `exec` tool stay offered, on 0.163.0 also the three MCP resource tools. There the boundary is **hook-enforced**, and only while the hooks are trusted: subagent tool payloads carry the role name as `agent_type`, and the capability gate denies every tool call of a Zensu reviewer that reaches it. Three limits remain open. The code-mode `exec` tool fires no PreToolUse, so a code-mode reviewer is not confined until that runtime is measured. The gate's `.*` matcher is not part of the recorded probe, so whether it catches every hooked tool, the code-mode spawn and wait tools included, is not measured. A deny inside a subagent was measured for `Bash`, `apply_patch` and spawning only, and only with `--dangerously-bypass-hook-trust`. A project `.codex/agents/` role with a Zensu reviewer name overrides the installed role, also in an untrusted project, so a repository can replace a reviewer's instructions; see [docs/codex-port.md](https://github.com/MKITConsulting/zensu-codex/blob/main/docs/codex-port.md) |
+| Reviewer capability boundary | Packet-only per-agent profile: read-only sandbox; shell/unified-exec, web, image, multi-agent, apps, goals, approvals, login shell, and inherited MCP servers disabled | **host-enforced** on 0.144.1; the version-bound `PreToolUse.agent_type` denial is additive only when the host exposes a documented non-default reviewer name; ambiguous `default` receives neutral `host-profile-v1` session context. On 0.157.1, 0.163.0 and 0.166.0 the host enforces only the shell removal: the role's `sandbox_mode = "read-only"` does not stop writes, and `apply_patch`, the multi-agent and goal tools, `view_image`, `request_user_input` and the code-mode `exec` tool stay offered, on 0.163.0 and 0.166.0 also the three MCP resource tools. There the boundary is **hook-enforced**, and only while the hooks are trusted: subagent tool payloads carry the role name as `agent_type`, and the capability gate denies every tool call of a Zensu reviewer that reaches it, and from `--tdd-complete` until `--chain-done` every tool call of every subagent, so a reviewer that runs as `default` because no role is bound is confined as well. Three limits remain open. The code-mode `exec` tool fires no PreToolUse, so a code-mode reviewer is not confined until that runtime is measured. The gate's `.*` matcher is not part of the recorded probe, so whether it catches every hooked tool, the code-mode spawn and wait tools included, is not measured. A deny inside a subagent was measured for `Bash`, `apply_patch` and spawning only, and only with `--dangerously-bypass-hook-trust`. In a project Codex trusts, a project `.codex/agents/` role with a Zensu reviewer name overrides the installed role and a project role named `default` replaces the built-in one, so a repository could replace a reviewer's instructions. The gate therefore denies a main-thread spawn of a role that the `.codex` files of the project, or of any directory above it, define, a reviewer role at any time and any role during a review; the host probe records on 0.166.0 the role sources it reads, the trusted repository root's included; see [docs/codex-port.md](https://github.com/MKITConsulting/zensu-codex/blob/main/docs/codex-port.md) |
 | State machine / logging / config | `hooks/lib/*` with local hardening (CHANGELOG 0.2.0) | **full within the documented host-tool boundary**; not cryptographic authority against same-user project processes |
-| Marketplace / install | `codex plugin marketplace add` + `codex /plugins` | **full** for skills/agents; plugin hooks are validated with eval-pinned Codex 0.144.1 and require `plugin_hooks` + `/hooks` trust. On 0.157.1 and 0.163.0 plugin hooks ran without `plugin_hooks` (measured only with `--dangerously-bypass-hook-trust`) and still need the `/hooks` trust, and agents need install step 5 |
+| Marketplace / install | `codex plugin marketplace add` + `codex /plugins` | **full** for skills/agents; plugin hooks are validated with eval-pinned Codex 0.144.1 and require `plugin_hooks` + `/hooks` trust. On 0.157.1, 0.163.0 and 0.166.0 plugin hooks ran without `plugin_hooks` (measured only with `--dangerously-bypass-hook-trust`) and still need the `/hooks` trust, and agents need install step 5 |
 
 **Bottom line.** Within the documented host-tool boundary, the crown-jewel TDD
-phase-gate is **fully enforced** — its `PreToolUse` deny stops gated production
-edits until a failing test exists. The
+phase-gate is **fully enforced** in strict mode (opt-in via
+`hooks.tddImplementation=true`; vanilla, the default, passes edits through) — its
+`PreToolUse` deny stops gated production edits until a failing test exists. The
 structural *guarantees* that depend on host events Codex does not expose — the
 un-skippable Stop backstop, the auto-firing review loop, and a `zensu` CLI
 write-gate — are strongly-instructed conventions instead (carried by `AGENTS.md`
 and the skill prose). On the eval-pinned 0.144.1 Codex is actually *stronger*
 in one place: the `zensu-review-aspect` subagent runs under an OS-enforced
 `read-only` sandbox with every host tool family disabled in its own packet-only
-profile. On 0.157.1 and 0.163.0 that no longer holds: the trusted PreToolUse
-capability gate denies a reviewer's hooked tool calls, but in code mode the outer
-`exec` tool fires no hook, so a code-mode reviewer is not confined until that
-runtime is measured. The main
+profile. On 0.157.1, 0.163.0 and 0.166.0 that no longer holds: the trusted
+PreToolUse capability gate denies a reviewer's hooked tool calls, and during a
+review those of every subagent, but in code mode the outer `exec` tool fires no
+hook, so a code-mode reviewer is not confined until that runtime is measured. The main
 thread therefore supplies complete relevant diff hunks, governing guidance,
 source excerpts, and verification evidence in `REVIEW PACKET v1`; reviewers
 fail closed on an incomplete packet instead of discovering repository content.

@@ -1412,6 +1412,11 @@ else
   check "a re-anchor never widens the anchor to a checkout that contains it" FAIL
 fi
 
+ra_move_choice() {
+  HOME="$RA_HOME_NATIVE" ZENSU_SESSION_KEY="$(session_key "$SID_RA_MOVE")" \
+    node "$PLUGIN_NATIVE/hooks/lib/workflow-choice-v1.js" "$1"
+}
+RA_CHOICE_BEFORE="$(ra_move_choice --direct)"
 RA_MOVE_OUT="$(ra_prompt "$SID_RA_MOVE" "$RA_TREES/moved" '  Zensu  Reanchor ')"
 RA_MOVE_RECORD="$(ra_record "$SID_RA_MOVE")"
 RA_ALLOWED="$(ra_gate "$SID_RA_MOVE" "$RA_TREES/moved")"
@@ -1425,6 +1430,12 @@ if printf '%s' "$RA_MOVE_OUT" | grep -qF 're-anchored this chat from' \
   check "the user's message re-anchors a moved chat to its worktree, the gate allows the next call there, and the stable reader resolves it" PASS
 else
   check "the user's message re-anchors a moved chat to its worktree, the gate allows the next call there, and the stable reader resolves it" FAIL
+fi
+
+if [ "$RA_CHOICE_BEFORE" = direct ] && [ "$(ra_move_choice --status)" = direct ]; then
+  check "the user's session workflow choice follows an explicit worktree re-anchor" PASS
+else
+  check "the user's session workflow choice follows an explicit worktree re-anchor" FAIL
 fi
 
 RA_CHANGED="$(node -e '

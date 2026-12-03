@@ -4,6 +4,7 @@
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const core = require('./session-control-core-v1.js');
+const { copyChoice } = require('./workflow-choice-v1.js');
 const adoption = require('./codex-session-adopt-v1.js');
 const { REANCHOR_DIRECTIVE, DISCARD_OPEN_WORK, reanchorRequest, recoveryRequest } = require('./codex-reanchor-directive-v1.js');
 
@@ -234,6 +235,7 @@ function reanchorForHook(options) {
           throw new Error('the re-anchor verdict changed while the move was being prepared');
         }
         if (fresh.targetDocument === 'missing') core.initializeWorkflowState({ projectRoot: fresh.target, sessionId: options.sessionId });
+        copyChoice(fresh.recordedRoot, fresh.target, options.sessionId);
         locked = fresh;
       },
     });

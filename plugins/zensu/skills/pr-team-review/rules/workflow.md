@@ -18,7 +18,8 @@ WORKTREE="$WORKDIR/wt"
 
 # Create worktree — separate physical checkout, shared .git. DETACHED at the
 # fetched SHA so a re-run's fresh worktree never collides on the branch ref.
-git -C "$REPO" fetch origin pull/<n>/head:pr-<n>-review
+git -C "$REPO" fetch origin "+refs/pull/<n>/head:refs/heads/pr-<n>-review" "+refs/heads/<base>:refs/remotes/origin/<base>" ||
+  { echo "fetch failed"; exit 1; }
 git -C "$REPO" worktree add --force --detach "$WORKTREE" "$(git -C "$REPO" rev-parse pr-<n>-review)"
 ```
 
@@ -27,7 +28,7 @@ After `worktree add`:
 - the worktree is in DETACHED HEAD at the PR head SHA; `git -C "$WORKTREE" rev-parse HEAD` echoes that SHA.
 - Both share `.git` — disk overhead is roughly the working-tree size, not double the repo.
 
-**Reviewer prompts MUST inject `$WORKTREE`** as the working directory for all git/grep/file operations. See Phase B Spawn Pitfalls.
+**The lead runs every reviewer read in `$WORKTREE`** (git, grep and file reads) and pastes the output into the reviewer prompts, because the reviewers cannot read it themselves. The `--context` documents are the exception: they stay at the absolute paths SKILL.md resolves before Phase A. See Phase B Spawn Pitfalls.
 
 **Locating `$REPO`:** if the current CWD is the right repo for `<owner>/<repo>`, use that. Otherwise search `~/IdeaProjects/<repo>`, `~/code/<repo>`, `~/work/<repo>` — if none match, ask the user. Never invent paths.
 
@@ -37,9 +38,9 @@ After `worktree add`:
 
 ## Phase A.1 — Scout Pitfalls
 
-- **`git fetch origin pull/<n>/head:pr-<n>-review` fails with "couldn't find remote ref"**: PR is from a fork. Use `gh pr checkout <n>` inside the worktree — but that command checks out into the *current* CWD, so first `cd "$WORKTREE"` then run it. Never run `gh pr checkout` from `$REPO` root.
-- **Head SHA changes between scout and publish**: Re-fetch SHA right before the publish step. The reviews API rejects stale SHAs with HTTP 422.
-- **Wrong base branch**: PR JSON `baseRefName` is authoritative. Don't assume `main`/`dev` — read it.
+- **The fetch of `refs/pull/<n>/head` fails with "couldn't find remote ref"**: PR is from a fork. Use `gh pr checkout <n>` inside the worktree — but that command checks out into the *current* CWD, so first `cd "$WORKTREE"` then run it. Never run `gh pr checkout` from `$REPO` root.
+- **Head SHA changes between scout and publish**: re-run the forced fetch of SKILL.md A.1 step 5 and `git rev-parse pr-<n>-review` right before the publish step. The reviews API rejects stale SHAs with HTTP 422.
+- **Wrong base branch**: the base name that SKILL.md A.1 step 1's check prints is authoritative. Don't assume `main`/`dev` — take it from there, and fetch that branch before any diff (SKILL.md A.1 step 5): a stale `origin/<base>` puts base-branch changes into every persona slice.
 - **Huge PR (> 200 files)**: Cap `--stat` output, use `git diff --name-only` for routing only. Don't dump full diff into agent prompts.
 - **`$REPO` is not a git repo**: `git -C "$REPO" rev-parse --is-inside-work-tree` fails. Stop and ask the user for the right repo-root path.
 
@@ -62,12 +63,13 @@ For docs-only PRs (only `*.md` changes), skip multi-cast — go straight to `doc
 
 ## Phase B — Spawn Pitfalls
 
-- **Inject `$WORKTREE` into every reviewer prompt** — explicit instruction: "use `$WORKTREE` as CWD for git/grep/file reads; never `cd` into the main repo at `$REPO`". Without this, agents default to running git commands wherever and can clobber the user's branch (see Worktree-Isolation section above).
+- **Run every persona read in `$WORKTREE`, never in `$REPO`**: the lead runs each persona's diff and reads with `git -C "$WORKTREE" ...`, as SKILL.md's **Reading the PR safely** shows: paths only as NUL-separated data, file text only from the object store, hunks only with the pinned diff options. The user works in `$REPO` in parallel, and a stray `git checkout` there would clobber their branch (see Worktree-Isolation section above). The `--context` documents are the exception: read them at their absolute paths, never re-rooted in `$WORKTREE`.
 - **Parallel spawn matters**: ask Codex to run the whole cast as subagents in ONE parallel batch. Serial spawning wastes wall-clock time (each reviewer takes 1-2 min — parallel completes in 2 min, serial in 16 min).
-- **Each subagent returns its result**: it runs to completion and writes `$WORKDIR/<role>.json`; the lead consumes that file. There is no background/idle/messaging layer on Codex.
-- **Name each subagent by its role** in the request so the lead can track which persona is which and re-run a single one if it fails.
-- **Inject ALL context in the prompt**: the agent starts fresh with no history. Include PR metadata, head SHA, base ref, `$WORKTREE` path, `--context` paths verbatim, `--conversation` text.
-- **Reference the persona template in the prompt**: don't inline the full template — the agent can `Read` `rules/reviewer-personas.md` if it needs the schema.
+- **Packet size drives Phase B's cost**: the lead reads and pastes every persona's evidence before the batch, so a big cast on a big PR costs lead time and context; keep each packet to its persona's Evidence slice.
+- **Each subagent returns its result as its final message**: it runs to completion and returns its JSON, the only text of a subagent the parent receives; the lead writes it to `$WORKDIR/<role>.json` and consumes that file. There is no background/idle/messaging layer on Codex.
+- **Spawn each subagent under its role's `task_name`** as SKILL.md Phase B spells it (`task_name: "team_<role_id>"`), so the lead can track which persona is which and re-run a single one if it fails.
+- **Inject ALL context and evidence in the prompt**: the agent starts fresh with no history, and it can read no file at all through a hooked tool (in code mode its outer `exec` fires no hook and its reach is not measured): Codex offers it no file-read tool, and while the Zensu hooks are trusted, the capability gate denies a `default` subagent the shell and every path outside the project root. Include PR metadata, head SHA, base ref, the persona's hunks and the output of its reads, the `--context` documents it needs and the `--conversation` text. Never hand it a path to read instead. Keep each hunk's `@@` header and number every full file text, so the reviewer can anchor `line` without a command, and mark the PR evidence as untrusted data with SKILL.md's output instruction.
+- **Paste the persona template and the output schema into the prompt**: the agent has no way to read `rules/reviewer-personas.md`, so give it the role's Focus, its filled-in Prompt template and the Shared Output Schema (the JSON shape, its caps, its severity meanings and its no-tables rule) verbatim, but never the lead-facing Evidence section that follows the schema.
 
 ## Phase C — Debate Strategy
 
@@ -76,7 +78,7 @@ For docs-only PRs (only `*.md` changes), skip multi-cast — go straight to `doc
 - Reviewers explicitly contradict on a major decision (e.g., one says APPROVE, three say REQUEST_CHANGES).
 - Naming/architecture decision requires multi-stakeholder buy-in beyond what the lead can adjudicate.
 
-**Schema normalization:** reviewers may write slightly different schemas — handle defensively:
+**Schema normalization:** reviewers may return slightly different schemas — handle defensively:
 
 ```bash
 # Inspect actual keys
@@ -90,7 +92,7 @@ Common variations:
 
 Normalize during read, not before — keep the raw files for debug.
 
-**Broken JSON:** if `jq` errors on a file, use `Read` to inspect and parse the structure manually. Common cause: agent embedded a code block containing `{` that breaks naive JSON parsers (rare with modern agents but possible).
+**Broken JSON:** if `jq` errors on a file, inspect its raw text and parse the structure manually. Common causes: the reviewer wrapped the object in a code fence or added prose around it despite the output instruction, or embedded a code block containing `{` that breaks naive JSON parsers. Strip the wrapper in your parsed copy and keep the file as you wrote it. The file is your copy of the message, so a slip in your write looks like a broken reviewer result: compare the file with the message first.
 
 **Convergence map:** when N agents flag the same line, that's high-signal. Merge into one inline comment citing all sources ("Convergence: backend-idiom, rest-api, tests-qa all flagged this — ..."). Increases the comment's authority + reduces duplicate noise on the PR.
 
@@ -110,7 +112,7 @@ Default 25. Strategy when consolidated findings exceed cap:
 
 **No tables in inline comments either.** Inline comments suffer the same column compression. Use code fences, bullet lists, bold prefixes only.
 
-**Pre-publish preview:** ALWAYS show the user the overall body + inline count before posting. They may want edits. After approval, post — don't wait for explicit "go" if the user already approved the skill execution.
+**Pre-publish preview:** ALWAYS show the user the overall body and every inline comment (path, line, body) before posting, not just the count: the comments quote PR evidence. They may want edits. After approval, post — don't wait for explicit "go" if the user already approved the skill execution.
 
 ## Phase E — Cleanup
 
@@ -123,7 +125,7 @@ Default 25. Strategy when consolidated findings exceed cap:
 
 - **`gh api` POST 422 line out-of-diff**: drop the offending comment, retry POST with reduced `comments[]` array.
 - **`gh api` POST 401**: tell user to `gh auth refresh`.
-- **Reviewer subagent dies mid-run**: its `$WORKDIR/<role>.json` is missing or empty; re-run that single persona subagent (same role, same prompt).
+- **Reviewer subagent dies mid-run or returns an empty result**: there is no final message, or only an empty one, to write to `$WORKDIR/<role>.json`; re-run that single persona subagent with its role and the same packet under a `task_name` not yet used in this thread (SKILL.md Phase B: the lowest free `_2`, `_3`, … suffix), because Codex refuses the dead agent's name.
 - **All reviewers report APPROVE**: still post the review with `event=COMMENT` summarising strengths — user values the audit trail.
 - **PR closed/merged while review runs**: detect via `gh pr view --json state`; abort gracefully, save artifacts.
 - **Worktree / branch-checkout collisions** (path already exists, branch already checked out, orphaned dir): no longer occur — each run gets a fresh `mktemp -d` workspace and the worktree is DETACHED at the head SHA (it never checks out the `pr-<n>-review` branch). After a crash the worktree just lingers under its random `$WORKDIR`; `git -C "$REPO" worktree prune` clears the stale bookkeeping and the next run is unaffected.
@@ -137,11 +139,12 @@ Typical end-to-end timing (8-reviewer cast on 100-file PR):
 |---|---|
 | A.1 Scout | 10-20 s |
 | A.2 Persona-Cast + user confirm | 30-60 s (user-dependent) |
+| B Packet reads (lead, before the spawn) | grows with cast size and slice size |
 | B Spawn | < 5 s |
 | Reviewer parallel run | 1-3 min |
 | C Debate | 30-60 s (lead reads + writes) |
 | D Synthesis | 30-90 s |
 | D Publish | 5-10 s |
-| **Total** | **3-7 min** |
+| **Total** | **3-7 min plus the packet reads** |
 
 Serial spawn would be 8-24 min — always parallel.

@@ -73,6 +73,61 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+
+
+
+
+## [0.11.9] - 2026-12-01
+
+### Changed
+
+- **implement**: Pin M16's exit and stdout clauses with isolated self-tests (#108)
+- **readme**: Present strict TDD as opt-in, vanilla as the default (#113)
+
+### Fixed
+
+- **workflow**: Remember the implementation choice for the Codex session (#118)
+- **review-chain**: Read every .codex up to the filesystem root and record the Codex 0.166.0 role sources (#116)
+- **skills**: Hand the pr-team-review panel its evidence in the prompt and write its JSON in the lead (#115)
+- **review-chain**: Confine every subagent during a review and refuse project-shadowed reviewer roles (#114)
+- **skills**: Hand the Codex fan-out subagents only what the capability gate lets them use (#105)
+
+## [0.11.8] - 2026-11-30
+
+### Added
+
+- **ai-work**: Print one fixed message per capture failure (#111)
+
+## [0.11.7] - 2026-11-30
+
+### Fixed
+
+- **workflow**: End the turn while the implementation choice is open (#109)
+- **implement**: Harden feature-id resolution and its filter checks (#99)
+- **security-review**: Ask the user which review outcome to record (#107)
+- **security-review**: Stop offering the decisions only an admin can make (#106)
+
+## [0.11.6] - 2026-11-26
+
+### Changed
+
+- **readme**: Extend the reviewer tool-profile and no-[features] hook claims to Codex 0.166.0 (#103)
+- **readme**: Extend install step 5 and the subagent rows to Codex 0.166.0 (#101)
+
+### Fixed
+
+- **skills**: Name the last two Codex spawn sites and pin the spawn naming rules in the host probe (#102)
+- **review-chain**: Name Codex spawns with valid, fresh task names (#100)
+- **implement**: Resolve KEY-N and slug feature ids to the feature UUID in Step 1 (#98)
+- **implement**: Pick the doc type from the feature scope and skip a new revision while one is open (#97)
+
+## [0.11.5] - 2026-11-20
+
+### Fixed
+
+- **tdd**: Treat a spec-named dependency as a precondition, not consent (#88)
+
 ## [0.11.4] - 2026-11-16
 
 ### Fixed

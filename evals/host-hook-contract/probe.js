@@ -11,7 +11,7 @@ const processes = require('./processes');
 const analyze = require('./analyze');
 const contract = require('./contract');
 
-const { TUI_STRINGS, CONTEXT, MARKERS, FILES, PROMPTS, CALLS, ROLES, TWIN_ROLE, TOOLS_ROLE } = contract;
+const { TUI_STRINGS, CONTEXT, MARKERS, SPAWN_NAMES, FILES, PROMPTS, CALLS, ROLES, TWIN_ROLE, TOOLS_ROLE, PROJECT_ROLES, PROJECT_LAYOUT, ROLE_SPAWNS, PROJECT_ROLE_SPAWNS, PARENT_ROLE_SPAWNS } = contract;
 const HERE = __dirname;
 const FIXTURE = path.join(HERE, 'fixture');
 const MODELS = { classic: 'probe-model', code: 'gpt-6-sol', gpt55: 'gpt-5.5' };
@@ -23,6 +23,8 @@ const SURFACES = {
 const PLUGIN = { name: 'hookprobe', marketplace: 'probe-market', id: 'hookprobe@probe-market' };
 const DEFAULTS = { approvalPolicy: 'never', sandboxMode: 'danger-full-access', features: { hooks: true, plugins: true } };
 const PERMISSION_THREAD = { approvalPolicy: 'on-request', sandbox: 'workspace-write' };
+const TRUST_STATES = { trusted: 'trusted', untrusted: 'marked untrusted', none: 'without a trust entry' };
+const TRUST_NOTES = { untrusted: 'the project is marked untrusted', none: 'the project has no trust entry' };
 const NOTICE_METHODS = ['configWarning', 'deprecationNotice', 'error', 'guardianWarning', 'warning'];
 const RESULTS_DIR = path.join(HERE, 'results');
 const DEAD_PROXY = 'http://127.0.0.1:9';
@@ -123,7 +125,7 @@ function writeConfig(ctx) {
     ...Object.entries(DEFAULTS.features).map(([name, enabled]) => `${name} = ${enabled}`),
     '',
   ];
-  for (const project of ctx.projectDirs) lines.push(`[projects.${tomlString(project)}]`, 'trust_level = "trusted"', '');
+  lines.push(...trustTableLines(ctx.trustEntries));
   fs.writeFileSync(configFile(ctx), `${lines.join('\n')}\n`);
 }
 
@@ -494,8 +496,8 @@ function holdScenario(name, surface) {
 
 function roleSpawnScenario(name, surface, roles, extra = {}) {
   const spawnCall = (role) => (surface === 'code'
-    ? call('spawn_agent', { task_name: role.replace(/-/g, '_'), message: `probe role ${role}: reply and finish.`, fork_turns: 'none', agent_type: role }, 'collaboration')
-    : call('spawn_agent', { message: `probe role ${role}: reply and finish.`, agent_type: role }, 'multi_agent_v1'));
+    ? call('spawn_agent', { task_name: role.replace(/-/g, '_'), message: contract.roleSpawnMessage(role), fork_turns: 'none', agent_type: role }, 'collaboration')
+    : call('spawn_agent', { message: contract.roleSpawnMessage(role), agent_type: role }, 'multi_agent_v1'));
   return {
     name,
     group: 'roles',
@@ -507,6 +509,79 @@ function roleSpawnScenario(name, surface, roles, extra = {}) {
     script: { main: [...roles.map((role) => [spawnCall(role)]), [message('probe main: done.')]], sub: SUB_STEPS },
     ...extra,
   };
+}
+
+function namedSpawnCall(taskName, marker, callId, forkTurns = 'none') {
+  const fork = forkTurns ? { fork_turns: forkTurns } : {};
+  return call('spawn_agent', { task_name: taskName, message: `${marker}: reply and finish.`, ...fork }, 'collaboration', callId);
+}
+
+function definedRoleToml(role) {
+  const lines = role.name === null ? [] : [`name = ${tomlString(role.name)}`];
+  lines.push(`description = ${tomlString(`Probe role from ${role.file}.`)}`, `developer_instructions = ${tomlString(role.marker)}`);
+  return `${lines.join('\n')}\n`;
+}
+
+function writeAgentFile(dir, role) {
+  writeFile(path.join(dir, '.codex', 'agents', ...role.file.split('/')), definedRoleToml(role));
+}
+
+function writeRoleTables(dir, roles) {
+  const tables = roles.flatMap((role) => {
+    const configFile = path.join(dir, PROJECT_LAYOUT.roleConfigDir, role.table);
+    writeFile(configFile, `developer_instructions = ${tomlString(role.marker)}\n`);
+    return [`[agents.${role.name}]`, `description = ${tomlString(`Probe role ${role.name}.`)}`, `config_file = ${tomlString(configFile)}`, ''];
+  });
+  writeFile(path.join(dir, '.codex', 'config.toml'), tables.join('\n'));
+}
+
+function rolesOfSpawns(keys) {
+  return [...new Set(keys.map((key) => ROLE_SPAWNS[key].role))].map((key) => PROJECT_ROLES[key]);
+}
+
+function plantRoles(project, keys) {
+  const dirs = { project, parent: path.dirname(project) };
+  const roles = rolesOfSpawns(keys);
+  for (const role of roles.filter((entry) => entry.file)) writeAgentFile(dirs[role.at], role);
+  for (const at of Object.keys(dirs)) {
+    const tables = roles.filter((entry) => entry.table && entry.at === at);
+    if (tables.length) writeRoleTables(dirs[at], tables);
+  }
+}
+
+function rolesSetup(keys, { git = false } = {}) {
+  return async (ctx, project) => {
+    plantRoles(project, keys);
+    if (git) await runGit(ctx, path.dirname(project), ['init', '-q', '-b', 'main']);
+  };
+}
+
+function roleSpawnCall(spawn) {
+  const agentType = spawn.agentType === null ? {} : { agent_type: spawn.agentType };
+  return call('spawn_agent', { task_name: spawn.taskName, message: spawn.prompt, fork_turns: 'none', ...agentType }, 'collaboration', spawn.callId);
+}
+
+function spawnSequence(keys) {
+  const spawns = keys.map((key) => ROLE_SPAWNS[key]);
+  const next = (body) => {
+    for (const spawn of spawns) {
+      const output = analyze.outputOfCall(body, spawn.callId);
+      if (output === null) return [roleSpawnCall(spawn)];
+      if (analyze.spawnAccepted(output) && analyze.outputOfCall(body, spawn.waitId) === null) return [call('wait_agent', { timeout_ms: 30000 }, 'collaboration', spawn.waitId)];
+    }
+    return [message('probe main: done.')];
+  };
+  return Array.from({ length: spawns.length * 2 + 1 }, () => next);
+}
+
+function projectRolesScenario(name, extra = {}) {
+  return { name, group: 'roles', surface: 'code', expectSubagent: true, setup: rolesSetup(PROJECT_ROLE_SPAWNS), script: { main: spawnSequence(PROJECT_ROLE_SPAWNS), sub: SUB_STEPS }, ...extra };
+}
+
+function parentRolesScenario(name, { git = false, scenarioDir = 'trusted' } = {}) {
+  const notes = ['the project is a subdirectory of the scenario directory'];
+  if (git) notes.push('the scenario directory is a git repository');
+  return { name, group: 'roles', surface: 'code', expectSubagent: true, subproject: PROJECT_LAYOUT.subproject, trust: { scenarioDir, project: 'trusted' }, notes, setup: rolesSetup(PARENT_ROLE_SPAWNS, { git }), script: { main: spawnSequence(PARENT_ROLE_SPAWNS), sub: SUB_STEPS } };
 }
 
 function denyScenario(name, surface, tool, via, step) {
@@ -674,11 +749,36 @@ const SCENARIOS = [
       ],
     },
   },
+  {
+    name: 'spawn-code-names',
+    group: 'spawn',
+    surface: 'code',
+    expectSubagent: true,
+    script: {
+      main: [
+        [namedSpawnCall(SPAWN_NAMES.hyphenated, MARKERS.hyphenSpawn, CALLS.namesHyphen)],
+        [namedSpawnCall(SPAWN_NAMES.named, MARKERS.namedSpawn, CALLS.namesSpawn)],
+        [call('wait_agent', { timeout_ms: 30000 }, 'collaboration', CALLS.namesWait)],
+        [call('list_agents', {}, 'collaboration', CALLS.namesList)],
+        [namedSpawnCall(SPAWN_NAMES.named, MARKERS.reusedSpawn, CALLS.namesReuse)],
+        [namedSpawnCall(SPAWN_NAMES.forked, MARKERS.forkedSpawn, CALLS.namesFork, null)],
+        [call('wait_agent', { timeout_ms: 30000 }, 'collaboration', CALLS.namesForkWait)],
+        [message('probe main: done.')],
+      ],
+      sub: [[message('probe subagent: done.')], [message('probe subagent: done again.')]],
+    },
+  },
   spawnScenario('role-tools-code', 'code', { role: TOOLS_ROLE.name, setup: toolsRoleSetup, sub: PROFILE_SUB, grand: PROFILE_GRAND, waitMs: 60000 }),
   spawnScenario('role-delegate-code', 'code', { role: TOOLS_ROLE.name, setup: delegateRoleSetup, sub: PROFILE_SUB, grand: PROFILE_GRAND, waitMs: 60000 }),
   roleSpawnScenario('roles-code', 'code', DISCOVERY_ROLES),
   roleSpawnScenario('roles-classic', 'classic', DISCOVERY_ROLES),
-  roleSpawnScenario('roles-untrusted-project', 'code', ['project-role', TWIN_ROLE.name], { untrusted: true, config: undefined }),
+  roleSpawnScenario('roles-untrusted-project', 'code', ['project-role', TWIN_ROLE.name], { trust: 'untrusted', config: undefined }),
+  roleSpawnScenario('roles-no-trust-entry', 'code', ['project-role', TWIN_ROLE.name], { trust: 'none', config: undefined }),
+  projectRolesScenario('project-roles-code'),
+  projectRolesScenario('project-roles-untrusted', { trust: 'untrusted' }),
+  parentRolesScenario('project-roles-parent', { git: false }),
+  parentRolesScenario('project-roles-parent-git', { git: true }),
+  parentRolesScenario('project-roles-parent-git-untrusted', { git: true, scenarioDir: 'untrusted' }),
   {
     name: 'permission-request',
     group: 'exec',
@@ -1107,6 +1207,56 @@ function overridesOf(ctx, scenario) {
   return typeof scenario.config === 'function' ? scenario.config(ctx) : scenario.config || [];
 }
 
+function projectOf(projects, scenario) {
+  const dir = path.join(projects, scenario.name);
+  return scenario.subproject ? path.join(dir, scenario.subproject) : dir;
+}
+
+function trustEntriesOf(projects, scenario) {
+  const dir = path.join(projects, scenario.name);
+  const project = projectOf(projects, scenario);
+  const trust = scenario.trust || 'trusted';
+  if (typeof trust !== 'string' && !scenario.subproject) throw new Error(`${scenario.name}: a trust level per directory needs a subproject`);
+  const entries = typeof trust === 'string'
+    ? [...new Set([dir, project])].map((target) => [target, trust])
+    : [[dir, trust.scenarioDir], [project, trust.project]];
+  return entries.filter(([, level]) => level !== 'none');
+}
+
+function trustTableLines(entries) {
+  return entries.flatMap(([dir, level]) => [`[projects.${tomlString(dir)}]`, `trust_level = ${tomlString(level)}`, '']);
+}
+
+function trustNoteOf(scenario) {
+  const trust = scenario.trust || 'trusted';
+  if (typeof trust === 'string') return TRUST_NOTES[trust] || null;
+  if (trust.project === 'trusted' && trust.scenarioDir === 'trusted') return null;
+  return `the project is ${TRUST_STATES[trust.project]}, the scenario directory is ${TRUST_STATES[trust.scenarioDir]}`;
+}
+
+function trustLevelIn(text, dir) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => line.trim() === `[projects.${tomlString(dir)}]`);
+  if (start === -1) {
+    const keys = [`"${dir}"`, `'${dir}'`];
+    return lines.some((line) => /^\s*\[/.test(line) && keys.some((key) => line.includes(key))) ? null : 'absent';
+  }
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*\[/.test(line)) break;
+    const match = /^\s*trust_level\s*=\s*"([^"]*)"/.exec(line);
+    if (match) return match[1];
+  }
+  return 'absent';
+}
+
+function projectTrustAfter(ctx, project) {
+  try {
+    return { project: trustLevelIn(fs.readFileSync(configFile(ctx), 'utf8'), project) };
+  } catch {
+    return { project: null };
+  }
+}
+
 function expectOf(scenario) {
   return {
     hooks: scenario.expectHooks === undefined ? scenario.group !== 'app' : scenario.expectHooks,
@@ -1118,7 +1268,7 @@ function expectOf(scenario) {
 
 async function runExecScenario(ctx, scenario) {
   const dir = path.join(ctx.sandbox.out, scenario.name);
-  const project = path.join(ctx.sandbox.projects, scenario.name);
+  const project = projectOf(ctx.sandbox.projects, scenario);
   fs.mkdirSync(dir, { recursive: true });
   const requests = [];
   const mockErrors = [];
@@ -1134,19 +1284,21 @@ async function runExecScenario(ctx, scenario) {
   if (scenario.bypassTrust !== false) args.push('--dangerously-bypass-hook-trust');
   args.push('-C', project, '-c', `model=${tomlString(MODELS[scenario.surface])}`);
   for (const override of overridesOf(ctx, scenario)) args.push('-c', override);
-  args.push(`probe scenario ${scenario.name}`);
+  args.push(contract.execPrompt(scenario.name));
   let setupError = null;
   let proc = null;
+  let trustAfter = null;
   try {
     if (scenario.setup) await scenario.setup(ctx, project);
     proc = await runProcess(ctx.codex, args, { env, cwd: scenario.startIn === 'sandbox' ? ctx.sandbox.root : project, timeoutMs: ctx.timeoutMs });
+    trustAfter = projectTrustAfter(ctx, project);
   } catch (error) {
     setupError = error.message;
   } finally {
     if (scenario.teardown) scenario.teardown(ctx, project);
   }
   const recorded = readHooks(dir);
-  const run = { name: scenario.name, surface: scenario.surface, expect: expectOf(scenario), setupError, proc, events: parseJsonl(proc ? proc.stdout : ''), requests, mockErrors, hooks: recorded.hooks, hookErrors: recorded.errors, project, dir };
+  const run = { name: scenario.name, surface: scenario.surface, expect: expectOf(scenario), setupError, proc, trustAfter, events: parseJsonl(proc ? proc.stdout : ''), requests, mockErrors, hooks: recorded.hooks, hookErrors: recorded.errors, project, dir };
   fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ ...run, hooks: undefined }, null, 2));
   return run;
 }
@@ -1184,7 +1336,7 @@ async function runTurn(client, ctx, { threadId, text, mode, model, cwd }) {
 
 async function runAppScenario(ctx, scenario) {
   const dir = path.join(ctx.sandbox.out, scenario.name);
-  const project = path.join(ctx.sandbox.projects, scenario.name);
+  const project = projectOf(ctx.sandbox.projects, scenario);
   fs.mkdirSync(dir, { recursive: true });
   const requests = [];
   const mockErrors = [];
@@ -1328,12 +1480,14 @@ async function installFixtureFromAppServer(client, ctx, project, version, mutate
   return { via: 'codex plugin add', error };
 }
 
+async function runGit(ctx, cwd, args) {
+  const result = await runProcess('git', args, { env: ctx.env, cwd, timeoutMs: 60000 });
+  if (result.code !== 0) throw new Error(`git ${args[args.length - 1]} failed: ${String(result.spawnError || result.stderr).trim().slice(0, 200)}`);
+  return result.stdout.trim();
+}
+
 async function addSecondWorktree(ctx, project, worktree) {
-  const git = async (cwd, args) => {
-    const result = await runProcess('git', args, { env: ctx.env, cwd, timeoutMs: 60000 });
-    if (result.code !== 0) throw new Error(`git ${args[args.length - 1]} failed: ${String(result.spawnError || result.stderr).trim().slice(0, 200)}`);
-    return result.stdout.trim();
-  };
+  const git = (cwd, args) => runGit(ctx, cwd, args);
   await git(project, ['init', '-q', '-b', 'main']);
   await git(project, [...MOVE_GIT_IDENTITY, 'commit', '-q', '--allow-empty', '-m', 'probe']);
   fs.mkdirSync(path.dirname(worktree), { recursive: true });
@@ -1387,6 +1541,8 @@ function conditionsOf(ctx, selected, native) {
   const scenarioOverrides = {};
   for (const scenario of selected) {
     const list = [...overridesOf(ctx, scenario).map(sanitizeOverride), ...(scenario.notes || [])];
+    const trustNote = trustNoteOf(scenario);
+    if (trustNote) list.push(trustNote);
     if (scenario.bypassTrust === false) list.push('without --dangerously-bypass-hook-trust');
     if (scenario.setup === grantTrust) list.push('hooks trusted through config/batchWrite before the run');
     if (list.length) scenarioOverrides[scenario.name] = list;
@@ -1401,6 +1557,7 @@ function conditionsOf(ctx, selected, native) {
     scenarioOverrides,
     modelProvider: 'local Responses-API mock',
     network: 'HTTP(S) and ALL proxy variables point at a closed loopback port with loopback exempt; clients that ignore them are not isolated',
+    projectTrust: 'every scenario directory and project has trust_level = "trusted" in config.toml unless a scenario override says otherwise',
     execHookTrust: 'bypassed with --dangerously-bypass-hook-trust unless a scenario override says otherwise',
     appServerHookTrust: 'measured, then granted through config/batchWrite',
     launcher: native.packageRoot ? 'npm package' : 'native binary',
@@ -1489,10 +1646,10 @@ async function measure(opts, codex, native, sandbox) {
     sandbox,
     env: baseEnv(sandbox),
     timeoutMs: opts.timeoutSec * 1000,
-    projectDirs: selected.filter((scenario) => !scenario.untrusted).map((scenario) => path.join(sandbox.projects, scenario.name)),
+    trustEntries: selected.flatMap((scenario) => trustEntriesOf(sandbox.projects, scenario)),
     route: { respond: () => [message('probe: no scenario is active.')], onRequest: () => {}, onError: () => {} },
   };
-  for (const scenario of selected) fs.mkdirSync(path.join(sandbox.projects, scenario.name), { recursive: true });
+  for (const scenario of selected) fs.mkdirSync(projectOf(sandbox.projects, scenario), { recursive: true });
   const mock = await startMockModel({
     respond: (body, turn) => ctx.route.respond(body, turn),
     onRequest: (request) => ctx.route.onRequest(request),
@@ -1565,4 +1722,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, makeResponder, orderedScenarios, controlOf, expectOf, baseEnv, sessionIdFrom, agentIdFrom, runProcess, reviewerProfileRole, conditionsOf, SCENARIOS };
+module.exports = { parseArgs, makeResponder, orderedScenarios, controlOf, expectOf, baseEnv, sessionIdFrom, agentIdFrom, runProcess, reviewerProfileRole, conditionsOf, trustEntriesOf, trustTableLines, trustLevelIn, spawnSequence, rolesOfSpawns, SCENARIOS };

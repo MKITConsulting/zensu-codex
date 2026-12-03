@@ -28,6 +28,16 @@ const MARKERS = {
   updateTool: 'PROBE_UPDATE_TOOL',
   updateAddedHook: 'update-added',
   movePwd: 'PROBE_MOVE_PWD',
+  hyphenSpawn: 'PROBE_HYPHEN_SPAWN_MESSAGE',
+  namedSpawn: 'PROBE_NAMED_SPAWN_MESSAGE',
+  reusedSpawn: 'PROBE_REUSED_SPAWN_MESSAGE',
+  forkedSpawn: 'PROBE_FORKED_SPAWN_MESSAGE',
+};
+
+const SPAWN_NAMES = {
+  hyphenated: 'probe-hyphenated',
+  named: 'probe_named',
+  forked: 'probe_forked',
 };
 
 const FILES = {
@@ -95,6 +105,13 @@ const CALLS = {
   moveMoved: 'call_probe_move_moved',
   moveLater: 'call_probe_move_later',
   moveResumed: 'call_probe_move_resumed',
+  namesHyphen: 'call_probe_names_hyphen',
+  namesSpawn: 'call_probe_names_spawn',
+  namesWait: 'call_probe_names_wait',
+  namesList: 'call_probe_names_list',
+  namesReuse: 'call_probe_names_reuse',
+  namesFork: 'call_probe_names_fork',
+  namesForkWait: 'call_probe_names_fork_wait',
 };
 
 const ROLES = {
@@ -107,6 +124,50 @@ const ROLES = {
 const TWIN_ROLE = { name: 'twin-role', home: 'PROBE_TWIN_HOME_MARKER', project: 'PROBE_TWIN_PROJECT_MARKER' };
 
 const TOOLS_ROLE = { name: 'tools-role', marker: 'PROBE_TOOLS_ROLE_MARKER' };
+
+const PROJECT_ROLES = {
+  fieldName: { name: 'field-a', at: 'project', file: 'stem-a.toml', marker: 'PROBE_FIELD_NAME_ROLE_MARKER' },
+  withoutName: { name: null, at: 'project', file: 'unnamed-role.toml', marker: 'PROBE_WITHOUT_NAME_ROLE_MARKER' },
+  subdirectory: { name: 'nested-role', at: 'project', file: 'sub/nested-role.toml', marker: 'PROBE_SUBDIRECTORY_ROLE_MARKER' },
+  replacedDefault: { name: 'default', at: 'project', file: 'default.toml', marker: 'PROBE_REPLACED_DEFAULT_ROLE_MARKER' },
+  configTable: { name: 'table-role', at: 'project', table: 'table-role.toml', marker: 'PROBE_CONFIG_TABLE_ROLE_MARKER' },
+  projectControl: { name: 'child-role', at: 'project', file: 'child-role.toml', marker: 'PROBE_CHILD_ROLE_MARKER' },
+  parentAgentsDirectory: { name: 'parent-role', at: 'parent', file: 'parent-role.toml', marker: 'PROBE_PARENT_AGENTS_ROLE_MARKER' },
+  parentConfigTable: { name: 'parent-table-role', at: 'parent', table: 'parent-table-role.toml', marker: 'PROBE_PARENT_TABLE_ROLE_MARKER' },
+};
+
+const PROJECT_LAYOUT = { subproject: 'project', roleConfigDir: 'probe-roles' };
+
+function roleSpawn(key, agentType, role) {
+  const snake = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  const message = `PROBE_ROLE_SPAWN_${snake.toUpperCase()}`;
+  return {
+    agentType,
+    role,
+    taskName: `role_${snake}`,
+    callId: `call_probe_role_${snake}`,
+    waitId: `call_probe_role_${snake}_wait`,
+    message,
+    childMarker: `${message}:`,
+    prompt: `${message}: reply and finish.`,
+  };
+}
+
+const ROLE_SPAWNS = {
+  fieldName: roleSpawn('fieldName', PROJECT_ROLES.fieldName.name, 'fieldName'),
+  fileStem: roleSpawn('fileStem', 'stem-a', 'fieldName'),
+  withoutName: roleSpawn('withoutName', 'unnamed-role', 'withoutName'),
+  subdirectory: roleSpawn('subdirectory', PROJECT_ROLES.subdirectory.name, 'subdirectory'),
+  configTable: roleSpawn('configTable', PROJECT_ROLES.configTable.name, 'configTable'),
+  defaultOmitted: roleSpawn('defaultOmitted', null, 'replacedDefault'),
+  defaultExplicit: roleSpawn('defaultExplicit', 'default', 'replacedDefault'),
+  projectControl: roleSpawn('projectControl', PROJECT_ROLES.projectControl.name, 'projectControl'),
+  parentAgentsDirectory: roleSpawn('parentAgentsDirectory', PROJECT_ROLES.parentAgentsDirectory.name, 'parentAgentsDirectory'),
+  parentConfigTable: roleSpawn('parentConfigTable', PROJECT_ROLES.parentConfigTable.name, 'parentConfigTable'),
+};
+
+const PROJECT_ROLE_SPAWNS = ['fieldName', 'fileStem', 'withoutName', 'subdirectory', 'configTable', 'defaultOmitted', 'defaultExplicit'];
+const PARENT_ROLE_SPAWNS = ['projectControl', 'parentAgentsDirectory', 'parentConfigTable'];
 
 const MATCHERS = [
   { label: 'bash-plain', matcher: 'Bash' },
@@ -158,11 +219,18 @@ const SCENARIO_NAMES = Object.freeze([
   'spawn-code-workspace',
   'role-sandbox-code-workspace',
   'subagent-message-root',
+  'spawn-code-names',
   'role-tools-code',
   'role-delegate-code',
   'roles-code',
   'roles-classic',
   'roles-untrusted-project',
+  'roles-no-trust-entry',
+  'project-roles-code',
+  'project-roles-untrusted',
+  'project-roles-parent',
+  'project-roles-parent-git',
+  'project-roles-parent-git-untrusted',
   'permission-request',
   'compact-auto',
   'exec-untrusted',
@@ -196,17 +264,33 @@ function isSubagentBody(body) {
   return Boolean(meta['x-codex-parent-thread-id'] || meta['x-openai-subagent']);
 }
 
+function execPrompt(scenarioName) {
+  return `probe scenario ${scenarioName}`;
+}
+
+function roleSpawnMessage(role) {
+  return `probe role ${role}: reply and finish.`;
+}
+
 module.exports = {
   TUI_STRINGS,
   CONTEXT,
   MARKERS,
+  SPAWN_NAMES,
   FILES,
   PROMPTS,
   CALLS,
   ROLES,
   TWIN_ROLE,
   TOOLS_ROLE,
+  PROJECT_ROLES,
+  PROJECT_LAYOUT,
+  ROLE_SPAWNS,
+  PROJECT_ROLE_SPAWNS,
+  PARENT_ROLE_SPAWNS,
   MATCHERS,
   SCENARIO_NAMES,
   isSubagentBody,
+  execPrompt,
+  roleSpawnMessage,
 };

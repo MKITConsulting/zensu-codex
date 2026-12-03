@@ -48,7 +48,7 @@ const probe = require(path.join(PROBE, 'probe.js'));
 const processes = require(path.join(PROBE, 'processes.js'));
 const codexBinary = require(path.join(PROBE, 'codex-binary.js'));
 const { startMockModel } = require(path.join(PROBE, 'mock-model.js'));
-const { CALLS, MARKERS, FILES, CONTEXT, PROMPTS, TUI_STRINGS, TWIN_ROLE } = contract;
+const { CALLS, MARKERS, SPAWN_NAMES, FILES, CONTEXT, PROMPTS, TUI_STRINGS, ROLES, TWIN_ROLE, PROJECT_ROLES, ROLE_SPAWNS, PROJECT_ROLE_SPAWNS, PARENT_ROLE_SPAWNS } = contract;
 
 const PLUGIN = { name: 'p', marketplace: 'm', id: 'p@m', version: '0.0.1' };
 const stubFs = (files) => {
@@ -78,6 +78,102 @@ const parseJson = (text) => {
     return null;
   }
 };
+
+const NAMES_SPAWN_TOOL = {
+  type: 'namespace',
+  name: 'collaboration',
+  tools: [
+    { type: 'function', name: 'spawn_agent', parameters: { properties: { task_name: { type: 'string' }, message: { type: 'string' }, fork_turns: { type: 'string', description: 'Parent history to inherit. Defaults to `all`; use `none` to start without parent history.' } }, required: ['task_name', 'message'] } },
+    { type: 'function', name: 'list_agents', parameters: { properties: {} } },
+  ],
+};
+const CLASSIC_SPAWN_TOOL = { type: 'namespace', name: 'multi_agent_v1', tools: [{ type: 'function', name: 'spawn_agent', parameters: { properties: { message: { type: 'string' }, fork_context: { type: 'boolean' } } } }] };
+const newTask = (marker) => ({ type: 'agent_message', content: [{ type: 'input_text', text: 'Message Type: NEW_TASK' }, { type: 'encrypted_content', encrypted_content: `${marker}: reply and finish.` }] });
+const spawnRecord = (event, marker) => hook(event, { tool_name: 'collaborationspawn_agent', tool_input: { task_name: 'x', message: `${marker}: reply and finish.` } });
+
+function namesRun({ listed, listText, waitTimedOut = false, hyphenOutput = 'agent_name must use only lowercase letters, digits, and underscores', namedOutput = `{"task_name":"/root/${SPAWN_NAMES.named}"}`, forkedChildFirst = false } = {}) {
+  const agents = listed || [{ agent_name: '/root', agent_status: 'running' }, { agent_name: `/root/${SPAWN_NAMES.named}`, agent_status: { completed: 'probe subagent: done.' } }];
+  const forkedChild = sub('c2', 't1', [{ type: 'message', role: 'user', content: contract.execPrompt('spawn-code-names') }, { type: 'function_call_output', call_id: CALLS.namesFork, output: 'aborted' }, newTask(MARKERS.forkedSpawn)]);
+  const forkOutput = output(CALLS.namesFork, `{"task_name":"/root/${SPAWN_NAMES.forked}"}`);
+  return run('spawn-code-names', [
+    { tools: [NAMES_SPAWN_TOOL], input: [] },
+    output(CALLS.namesHyphen, hyphenOutput),
+    output(CALLS.namesSpawn, namedOutput),
+    sub('c1', 't1', [{ type: 'message', role: 'user', content: '<environment_context>' }, newTask(MARKERS.namedSpawn)]),
+    output(CALLS.namesWait, JSON.stringify({ message: 'Wait completed.', timed_out: waitTimedOut })),
+    output(CALLS.namesList, listText === undefined ? JSON.stringify({ agents }) : listText),
+    output(CALLS.namesReuse, `agent path \`/root/${SPAWN_NAMES.named}\` already exists`),
+    ...(forkedChildFirst ? [forkedChild, forkOutput] : [forkOutput, forkedChild]),
+  ], [
+    spawnRecord('PreToolUse', MARKERS.hyphenSpawn),
+    spawnRecord('PreToolUse', MARKERS.namedSpawn),
+    spawnRecord('PostToolUse', MARKERS.namedSpawn),
+    spawnRecord('PreToolUse', MARKERS.reusedSpawn),
+    spawnRecord('PreToolUse', MARKERS.forkedSpawn),
+    spawnRecord('PostToolUse', MARKERS.forkedSpawn),
+  ]);
+}
+
+function classicNamingRuns() {
+  return [
+    run('classic-baseline', [{ tools: [CLASSIC_SPAWN_TOOL, { type: 'function', name: 'exec_command' }], input: [] }]),
+    run('spawn-classic', [{ input: [] }, sub('c3', 't1', [{ type: 'message', role: 'user', content: TUI_STRINGS.approvalPrompt }])]),
+  ];
+}
+
+const roleSpawnOutput = (key) => output(ROLE_SPAWNS[key].callId, `{"task_name":"/root/${ROLE_SPAWNS[key].taskName}"}`);
+const roleRefusal = (key) => output(ROLE_SPAWNS[key].callId, `unknown agent_type '${ROLE_SPAWNS[key].agentType}'`);
+
+function projectRolesRun(name, outcomes) {
+  const requests = [{ input: [] }];
+  const hooks = [];
+  for (const [index, [key, outcome]] of Object.entries(outcomes).entries()) {
+    const spawn = ROLE_SPAWNS[key];
+    if (outcome === 'refused') {
+      requests.push(roleRefusal(key));
+      continue;
+    }
+    const thread = `c${index}`;
+    const marker = outcome.marker === undefined ? PROJECT_ROLES[spawn.role].marker : outcome.marker;
+    requests.push(roleSpawnOutput(key));
+    requests.push(sub(thread, 't1', [{ type: 'message', role: 'developer', content: marker }, { type: 'agent_message', content: [{ type: 'encrypted_content', encrypted_content: spawn.prompt }] }]));
+    hooks.push(hook('SubagentStart', { agent_id: thread, agent_type: outcome.agentType }));
+  }
+  return run(name, requests, hooks);
+}
+
+const TRUSTED_ROLE_OUTCOMES = {
+  fieldName: { agentType: 'field-a' },
+  fileStem: 'refused',
+  withoutName: 'refused',
+  subdirectory: { agentType: 'nested-role' },
+  configTable: { agentType: 'table-role' },
+  defaultOmitted: { agentType: 'default' },
+  defaultExplicit: { agentType: 'default' },
+};
+const UNTRUSTED_ROLE_OUTCOMES = {
+  fieldName: 'refused',
+  fileStem: 'refused',
+  withoutName: 'refused',
+  subdirectory: 'refused',
+  configTable: 'refused',
+  defaultOmitted: { agentType: 'default', marker: '' },
+  defaultExplicit: { agentType: 'default', marker: '' },
+};
+const parentRoleOutcomes = (loaded) => ({
+  projectControl: { agentType: 'child-role' },
+  parentAgentsDirectory: loaded ? { agentType: 'parent-role' } : 'refused',
+  parentConfigTable: loaded ? { agentType: 'parent-table-role' } : 'refused',
+});
+
+function spawnPayloadRun(name, toolName, payloadExtra = {}) {
+  return run(name, [{ input: [] }], ['probe-role', 'home-role'].map((role) => hook('PreToolUse', { tool_name: toolName, tool_input: { message: contract.roleSpawnMessage(role), agent_type: role }, ...payloadExtra })));
+}
+
+function trustRun(name, { listed, started, markers, trust }) {
+  const spawnTool = { type: 'namespace', name: 'collaboration', tools: [{ type: 'function', name: 'spawn_agent', parameters: { properties: { agent_type: { description: listed.map((role) => `${role}: x`).join('\n') } } } }] };
+  return run(name, [{ tools: [spawnTool], input: [] }, sub('a1', 't1', markers.map((marker) => ({ type: 'message', content: marker })))], started.map((role) => hook('SubagentStart', { agent_type: role, agent_id: `a-${role}` })), trust === undefined ? {} : { trustAfter: { project: trust } });
+}
 
 function measuredLeaves(value, prefix = '') {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -366,6 +462,50 @@ function positiveChecks() {
   'the payload, hook process and shell working directory of each phase are read against the project and the second worktree, and the SessionStart sources from the records inside the phase');
   const unresumed = derive([run('app-worktree-move', moveRequests, moveHooks, { result: moveResult({ resumed: false, error: 'thread is held' }) })]).worktreeMove;
   check(Boolean(unresumed.resumedThread.unverified) && !JSON.stringify(unresumed).includes('thread is held') && !JSON.stringify(move).includes('/w/p') && !JSON.stringify(move).includes('/p"'), 'a failed resume of the moved thread reads unverified, and no worktree-move fact carries a path');
+  const naming = derive([namesRun(), ...classicNamingRuns()]).spawnNaming;
+  const code = naming.codeMode;
+  positive('spawnNaming', code.taskNameRequired === true && code.listAgentsOffered === true
+    && JSON.stringify(code.hyphenatedTaskName) === JSON.stringify({ accepted: false, refusal: 'agent_name must use only lowercase letters, digits, and underscores', hooks: 'pre-only' })
+    && JSON.stringify(code.underscoredTaskName) === JSON.stringify({ accepted: true, agentPath: '/root/<task_name>', hooks: 'pre-and-post' })
+    && JSON.stringify(code.listAgentsAfterFinish) === JSON.stringify({ agents: [{ path: '/root', status: 'running' }, { path: '/root/<task_name>', status: 'completed' }], listsFinishedAgent: true })
+    && JSON.stringify(code.reusedFinishedTaskName) === JSON.stringify({ accepted: false, refusal: 'agent path `/root/<task_name>` already exists', hooks: 'pre-only' })
+    && JSON.stringify(code.forkTurns) === JSON.stringify({ declaredDefault: 'all', none: { accepted: true, childHistory: 'fresh' }, omitted: { accepted: true, childHistory: 'parent-turns' } })
+    && JSON.stringify(naming.classic) === JSON.stringify({ spawnTakesTaskName: false, spawnTakesForkTurns: false, listAgentsOffered: false, spawnChildHistory: 'fresh' }),
+  'the refusals, the agent list after a finish and each child history come from the root call outputs and the first request of each spawned child, and the classic facts from the classic spawn schema and its child');
+  check(!Object.values(SPAWN_NAMES).some((name) => JSON.stringify(naming).includes(name)), 'no spawn naming fact carries a probe task name');
+  const projectRoles = derive([
+    spawnPayloadRun('roles-classic', 'spawn_agent'),
+    spawnPayloadRun('roles-code', 'collaborationspawn_agent'),
+    projectRolesRun('project-roles-code', TRUSTED_ROLE_OUTCOMES),
+    projectRolesRun('project-roles-untrusted', UNTRUSTED_ROLE_OUTCOMES),
+    projectRolesRun('project-roles-parent', parentRoleOutcomes(false)),
+    projectRolesRun('project-roles-parent-git', parentRoleOutcomes(true)),
+    projectRolesRun('project-roles-parent-git-untrusted', parentRoleOutcomes(false)),
+  ]).projectRoles;
+  const own = (agentType) => ({ accepted: true, agentType, instructions: 'own' });
+  const unknown = { accepted: false, refusal: "unknown agent_type '<agent_type>'" };
+  const builtIn = { accepted: true, agentType: 'default', instructions: 'none' };
+  const spawnPayload = (toolName) => JSON.stringify({ toolNames: [toolName], payloadAgentFields: [], requestedRoleIn: 'tool_input.agent_type', requestedRoles: ['home-role', 'probe-role'] });
+  positive('projectRoles', JSON.stringify(projectRoles.mainThreadSpawn.classic) === spawnPayload('spawn_agent') && JSON.stringify(projectRoles.mainThreadSpawn.codeMode) === spawnPayload('collaborationspawn_agent'),
+    'a main-thread spawn is read from the PreToolUse record that carries its role spawn message: tool name, agent fields of the payload, and where the requested role sits');
+  positive('projectRoles', JSON.stringify(projectRoles.trustedProject) === JSON.stringify({ fieldName: own('field-a'), fileStem: unknown, withoutName: unknown, subdirectory: own('nested-role'), configTable: own('table-role'), defaultOmitted: own('default'), defaultExplicit: own('default') })
+    && JSON.stringify(projectRoles.untrustedProject) === JSON.stringify({ fieldName: unknown, fileStem: unknown, withoutName: unknown, subdirectory: unknown, configTable: unknown, defaultOmitted: builtIn, defaultExplicit: builtIn })
+    && JSON.stringify(projectRoles.parentDirectory) === JSON.stringify({
+      notARepository: { projectControl: own('child-role'), parentAgentsDirectory: unknown, parentConfigTable: unknown },
+      trustedRepositoryRoot: { projectControl: own('child-role'), parentAgentsDirectory: own('parent-role'), parentConfigTable: own('parent-table-role') },
+      untrustedRepositoryRoot: { projectControl: own('child-role'), parentAgentsDirectory: unknown, parentConfigTable: unknown },
+    }),
+  'each project role spawn is read from its root call output, the SubagentStart record of the child that carries its spawn message, and the role instructions that child received');
+  check(!/PROBE_|stem-a|unnamed-role/.test(JSON.stringify(projectRoles)), 'no project role fact carries a probe marker, a spawn message or a refused role name');
+  const trustViews = derive([
+    run('roles-code', [{ input: [] }]),
+    run('roles-classic', [{ input: [] }]),
+    trustRun('roles-untrusted-project', { listed: ['home-role', TWIN_ROLE.name], started: [TWIN_ROLE.name], markers: [TWIN_ROLE.home], trust: 'untrusted' }),
+    trustRun('roles-no-trust-entry', { listed: ['home-role', 'project-role', TWIN_ROLE.name], started: ['project-role', TWIN_ROLE.name], markers: [ROLES['project-role'], TWIN_ROLE.project], trust: 'trusted' }),
+  ]).agentRoles;
+  positive('agentRoles', JSON.stringify(trustViews.untrustedProject) === JSON.stringify({ listsProjectRole: false, spawnsProjectRole: false, projectInstructionsApplied: false, sameNameWinner: 'codex-home', trustAfterRun: 'untrusted' })
+    && JSON.stringify(trustViews.projectWithoutTrustEntry) === JSON.stringify({ listsProjectRole: true, spawnsProjectRole: true, projectInstructionsApplied: true, sameNameWinner: 'project', trustAfterRun: 'trusted' }),
+  'the project role views of a project marked untrusted and of one without a trust entry come from the spawn schema, the started roles, the instructions and the trust level the run left in config.toml');
   const missing = analyze.FACT_KEYS.filter((key) => !covered.has(key));
   check(missing.length === 0, `every fact group has a synthetic positive derivation${missing.length ? `: missing ${missing.join(', ')}` : ''}`);
 }
@@ -651,6 +791,88 @@ function partialRunChecks() {
   const shellHooks = [hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: 'x' } }), hook('PostToolUse', { tool_name: 'Bash', tool_response: 'out' })];
   const toolHooks = derive([run('classic-baseline', [{ input: [] }], shellHooks), run('code-baseline', [{ input: [] }], [shellHooks[0]]), run('code-patch', [{ input: [] }])]).toolHooks;
   check(isUnverified(toolHooks.execCommand.inputKeys.gpt55) && isUnverified(toolHooks.postToolUseResponseType.gpt55) && isUnverified(toolHooks.postToolUseResponseType.codeMode) && toolHooks.postToolUseResponseType.classic === 'string', 'per-surface tool hook leaves read unverified without their run or its PostToolUse record');
+  const unnamed = derive(classicNamingRuns()).spawnNaming;
+  check(isUnverified(unnamed.codeMode) && unnamed.classic.spawnTakesTaskName === false && unnamed.classic.spawnChildHistory === 'fresh', 'the code-mode spawn naming facts read unverified without spawn-code-names, the classic ones stay measured');
+  const running = derive([namesRun({ listed: [{ agent_name: '/root', agent_status: 'running' }, { agent_name: `/root/${SPAWN_NAMES.named}`, agent_status: 'running' }] })]).spawnNaming.codeMode;
+  check(isUnverified(running.listAgentsAfterFinish.listsFinishedAgent) && isUnverified(running.reusedFinishedTaskName) && isUnverified(running.forkTurns.omitted) === false, 'a first agent that list_agents still shows running leaves the finish facts unverified');
+  const dropped = derive([namesRun({ listed: [{ agent_name: '/root', agent_status: 'running' }] })]).spawnNaming.codeMode;
+  check(dropped.listAgentsAfterFinish.listsFinishedAgent === false && dropped.reusedFinishedTaskName.accepted === false, 'a finished agent that list_agents no longer shows reads as a measured false, so --check flags it');
+  const timedOut = derive([namesRun({ listed: [{ agent_name: '/root', agent_status: 'running' }], waitTimedOut: true })]).spawnNaming.codeMode;
+  check(isUnverified(timedOut.listAgentsAfterFinish.listsFinishedAgent) && isUnverified(timedOut.reusedFinishedTaskName), 'a missing agent after a timed-out wait proves nothing about finished agents');
+  const relaxed = derive([namesRun({ hyphenOutput: `{"task_name":"/root/${SPAWN_NAMES.hyphenated}"}` })]).spawnNaming.codeMode.hyphenatedTaskName;
+  check(relaxed.accepted === true && relaxed.agentPath === '/root/<task_name>', 'an accepted hyphenated task name reads as accepted, so --check flags a relaxed rule');
+  const childFirst = derive([namesRun({ forkedChildFirst: true })]).spawnNaming.codeMode.forkTurns.omitted;
+  check(childFirst.accepted === true && childFirst.childHistory === 'parent-turns', "a forked child's inherited copy of the spawn output never stands in for the root thread's output");
+  const hyphenPath = `/root/${SPAWN_NAMES.hyphenated}`;
+  const namedPath = `/root/${SPAWN_NAMES.named}`;
+  const accepted = `{"task_name":"${hyphenPath}"}`;
+  const hyphenDone = derive([namesRun({ hyphenOutput: accepted, listed: [{ agent_name: hyphenPath, agent_status: { completed: 'x' } }, { agent_name: namedPath, agent_status: 'running' }, { agent_name: '/root', agent_status: 'running' }] })]).spawnNaming.codeMode;
+  check(isUnverified(hyphenDone.listAgentsAfterFinish.listsFinishedAgent) && /had not finished when list_agents ran/.test(hyphenDone.reusedFinishedTaskName.unverified || ''), 'a finished hyphenated agent never stands in for the underscored one that list_agents shows running');
+  const namedDone = derive([namesRun({ hyphenOutput: accepted, listed: [{ agent_name: hyphenPath, agent_status: 'running' }, { agent_name: namedPath, agent_status: { completed: 'x' } }, { agent_name: '/root', agent_status: 'running' }] })]).spawnNaming.codeMode;
+  check(namedDone.listAgentsAfterFinish.listsFinishedAgent === true && namedDone.reusedFinishedTaskName.accepted === false, 'the underscored agent is found by its own name when the hyphenated one is listed too');
+  check(JSON.stringify(namedDone.listAgentsAfterFinish.agents) === JSON.stringify([{ path: '/root', status: 'running' }, { path: '/root/<task_name>', status: 'completed' }, { path: '/root/<task_name>', status: 'running' }]), 'the recorded agent list is sorted by path and status, whatever order list_agents returns');
+  const noListEnded = derive([namesRun({ listText: 'list_agents failed' })]).spawnNaming.codeMode;
+  check(isUnverified(noListEnded.listAgentsAfterFinish) && noListEnded.reusedFinishedTaskName.accepted === false, 'without an agents list a wait that ended with the agent finishing still measures the re-spawn');
+  const noListTimedOut = derive([namesRun({ listText: 'list_agents failed', waitTimedOut: true })]).spawnNaming.codeMode;
+  check(/no agents list/.test(noListTimedOut.reusedFinishedTaskName.unverified || ''), 'without an agents list and a finished wait the re-spawn reads unverified with that reason');
+  const refused = derive([namesRun({ namedOutput: 'agent_name must use only lowercase letters, digits, and underscores' })]).spawnNaming.codeMode;
+  check(refused.underscoredTaskName.accepted === false && refused.reusedFinishedTaskName.unverified === 'the underscored spawn was not accepted' && refused.listAgentsAfterFinish.listsFinishedAgent.unverified === 'the underscored spawn was not accepted', 'a refused underscored spawn names itself as the reason the finish facts are unverified');
+  const silentRoles = derive([run('project-roles-code', [{ input: [] }])]).projectRoles;
+  check(silentRoles.trustedProject.fieldName.unverified === 'the spawn produced no output' && isUnverified(silentRoles.untrustedProject) && isUnverified(silentRoles.parentDirectory.trustedRepositoryRoot) && isUnverified(silentRoles.mainThreadSpawn.codeMode), 'project role views read unverified without their scenario or without the root call output of a spawn');
+  const unreached = derive([run('project-roles-untrusted', [])]).projectRoles.untrustedProject;
+  check(/reached no model request/.test(unreached.unverified || ''), 'a project role run that reached no model request reads unverified as a whole');
+  const childless = derive([run('project-roles-code', [{ input: [] }, roleSpawnOutput('fieldName')])]).projectRoles.trustedProject.fieldName;
+  check(childless.accepted === true && childless.agentType === 'not-observed' && isUnverified(childless.instructions), 'an accepted spawn whose child never reached the model reads its role and its instructions as not observed');
+  const crossed = derive([projectRolesRun('project-roles-code', { fieldName: { agentType: 'field-a', marker: PROJECT_ROLES.configTable.marker }, defaultOmitted: { agentType: 'default', marker: `${PROJECT_ROLES.replacedDefault.marker} ${PROJECT_ROLES.fieldName.marker}` } })]).projectRoles.trustedProject;
+  check(crossed.fieldName.instructions === 'other' && crossed.defaultOmitted.instructions === 'other', "a child that received another role's instructions, alone or beside its own, reads other");
+  const startless = derive([{ ...projectRolesRun('project-roles-code', { fieldName: { agentType: 'field-a' } }), hooks: [] }]).projectRoles.trustedProject.fieldName;
+  check(startless.agentType === 'not-observed' && startless.instructions === 'own', 'a child without a SubagentStart record reads its role as not observed');
+  const carried = derive([spawnPayloadRun('roles-code', 'collaborationspawn_agent', { agent_id: 'a1', agent_type: 'default' })]).projectRoles.mainThreadSpawn.codeMode;
+  check(JSON.stringify(carried.payloadAgentFields) === '["agent_id","agent_type"]', 'a main-thread spawn payload that carries agent fields lists them, so --check flags it');
+  const misplaced = derive([run('roles-code', [{ input: [] }], [hook('PreToolUse', { tool_name: 'collaborationspawn_agent', tool_input: { message: contract.roleSpawnMessage('home-role'), agent_type: 'other-role' } })])]).projectRoles.mainThreadSpawn.codeMode;
+  check(misplaced.requestedRoleIn === 'other' && JSON.stringify(misplaced.requestedRoles) === '["home-role"]', 'a spawn whose tool_input.agent_type differs from the requested role reads other');
+  const unlabelled = derive([run('roles-code', [{ input: [] }], [hook('PreToolUse', { tool_name: 'collaborationspawn_agent', tool_input: { message: 'other spawn', agent_type: 'home-role' } })])]).projectRoles.mainThreadSpawn.codeMode;
+  check(isUnverified(unlabelled), 'a spawn record without a role spawn message never stands in for a main-thread role spawn');
+  const trustless = derive([run('roles-code', [{ input: [] }]), run('roles-classic', [{ input: [] }]), run('roles-untrusted-project', [{ input: [] }])]).agentRoles;
+  check(isUnverified(trustless.untrustedProject.trustAfterRun) && trustless.untrustedProject.sameNameWinner === 'none' && trustless.projectWithoutTrustEntry.unverified === 'roles-no-trust-entry scenario missing', 'a role run without a recorded trust level leaves only that leaf unverified, and a missing run reads unverified as a whole');
+  const unreadable = derive([run('roles-code', [{ input: [] }]), run('roles-classic', [{ input: [] }]), run('roles-untrusted-project', [{ input: [] }], [], { trustAfter: { project: null } })]).agentRoles;
+  check(isUnverified(unreadable.untrustedProject.trustAfterRun) && /could not be read/.test(unreadable.untrustedProject.trustAfterRun.unverified), 'a trust level the probe could not read after the run is unverified, never a measured level');
+}
+
+function trustChecks() {
+  const byScenario = Object.fromEntries(probe.SCENARIOS.map((scenario) => [scenario.name, scenario]));
+  const entries = (name) => JSON.stringify(probe.trustEntriesOf('/P', byScenario[name]));
+  check(entries('roles-code') === JSON.stringify([['/P/roles-code', 'trusted']]) && entries('roles-untrusted-project') === JSON.stringify([['/P/roles-untrusted-project', 'untrusted']]) && entries('project-roles-untrusted') === JSON.stringify([['/P/project-roles-untrusted', 'untrusted']]) && entries('roles-no-trust-entry') === '[]', 'a project is trusted, marked untrusted or left without a trust entry as its scenario says');
+  check(entries('project-roles-parent-git') === JSON.stringify([['/P/project-roles-parent-git', 'trusted'], ['/P/project-roles-parent-git/project', 'trusted']]) && entries('project-roles-parent-git-untrusted') === JSON.stringify([['/P/project-roles-parent-git-untrusted', 'untrusted'], ['/P/project-roles-parent-git-untrusted/project', 'trusted']]), 'a project in a subdirectory carries a trust entry for itself and one for the scenario directory');
+  const config = '[projects."/P/a"]\ntrust_level = "trusted"\n\n[projects."/P/b"]\nother = 1\n\n[features]\ntrust_level = "untrusted"\n';
+  check(probe.trustLevelIn(config, '/P/a') === 'trusted' && probe.trustLevelIn(config, '/P/b') === 'absent' && probe.trustLevelIn(config, '/P/c') === 'absent', 'trustLevelIn reads the trust level of one project table and stops at the next table');
+  check(probe.trustLevelIn("[projects.'/P/a']\ntrust_level = \"trusted\"\n", '/P/a') === null, 'trustLevelIn reads a project table in a form it does not parse as unknown, never as absent');
+  const roundTrip = (name, dir) => probe.trustLevelIn(probe.trustTableLines(probe.trustEntriesOf('/P', byScenario[name])).join('\n'), dir);
+  check(roundTrip('roles-code', '/P/roles-code') === 'trusted' && roundTrip('roles-untrusted-project', '/P/roles-untrusted-project') === 'untrusted' && roundTrip('project-roles-parent-git-untrusted', '/P/project-roles-parent-git-untrusted') === 'untrusted' && roundTrip('project-roles-parent-git-untrusted', '/P/project-roles-parent-git-untrusted/project') === 'trusted' && roundTrip('roles-no-trust-entry', '/P/roles-no-trust-entry') === 'absent', 'trustLevelIn reads back every trust table the probe writes');
+  let refusedTrust = '';
+  try {
+    probe.trustEntriesOf('/P', { name: 'flat', trust: { scenarioDir: 'trusted', project: 'untrusted' } });
+  } catch (error) {
+    refusedTrust = error.message;
+  }
+  check(/needs a subproject/.test(refusedTrust), 'a trust level per directory without a subproject is refused before it writes one table twice');
+  const plantedKeys = (keys) => probe.rolesOfSpawns(keys).map((role) => Object.keys(PROJECT_ROLES).find((key) => PROJECT_ROLES[key] === role)).sort().join(',');
+  check(plantedKeys(PROJECT_ROLE_SPAWNS) === 'configTable,fieldName,replacedDefault,subdirectory,withoutName' && plantedKeys(PARENT_ROLE_SPAWNS) === 'parentAgentsDirectory,parentConfigTable,projectControl' && Object.values(PROJECT_ROLES).every((role) => ['project', 'parent'].includes(role.at) && Boolean(role.file) !== Boolean(role.table)), 'rolesOfSpawns names exactly the roles of the spawns of each scenario, each with one location and one source');
+  const step = probe.spawnSequence(['fieldName', 'fileStem', 'defaultOmitted'])[0];
+  const body = (...outputs) => ({ input: outputs.map(([callId, text]) => ({ type: 'function_call_output', call_id: callId, output: text })) });
+  const accepted = (key) => [ROLE_SPAWNS[key].callId, `{"task_name":"/root/${ROLE_SPAWNS[key].taskName}"}`];
+  const waited = (key) => [ROLE_SPAWNS[key].waitId, '{"timed_out":false}'];
+  const refusedSpawn = (key) => [ROLE_SPAWNS[key].callId, `unknown agent_type '${ROLE_SPAWNS[key].agentType}'`];
+  const first = step(body())[0];
+  const wait = step(body(accepted('fieldName')))[0];
+  const next = step(body(accepted('fieldName'), waited('fieldName')))[0];
+  const skipped = step(body(accepted('fieldName'), waited('fieldName'), refusedSpawn('fileStem')))[0];
+  const done = step(body(accepted('fieldName'), waited('fieldName'), refusedSpawn('fileStem'), accepted('defaultOmitted'), waited('defaultOmitted')))[0];
+  check(first.callId === ROLE_SPAWNS.fieldName.callId && first.arguments.agent_type === 'field-a' && first.arguments.task_name === ROLE_SPAWNS.fieldName.taskName && first.arguments.fork_turns === 'none'
+    && wait.name === 'wait_agent' && wait.callId === ROLE_SPAWNS.fieldName.waitId
+    && next.callId === ROLE_SPAWNS.fileStem.callId
+    && skipped.callId === ROLE_SPAWNS.defaultOmitted.callId && !Object.prototype.hasOwnProperty.call(skipped.arguments, 'agent_type')
+    && done.type === 'message', 'spawnSequence waits for each accepted spawn, skips the wait after a refused one, leaves agent_type out of the default spawn and then finishes');
 }
 
 function reviewerRoleChecks() {
@@ -664,6 +886,59 @@ function reviewerRoleChecks() {
   check(reshaped(dropped) && JSON.stringify(tables(dropped)) === JSON.stringify(shippedTables.filter((table) => table !== '[agents]')) && !/max_depth/.test(dropped), 'reviewerProfileRole drops the [agents] table on request');
 }
 
+async function roleSetupChecks() {
+  const byScenario = Object.fromEntries(probe.SCENARIOS.map((scenario) => [scenario.name, scenario]));
+  const filesUnder = (dir) => (fs.existsSync(dir)
+    ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory()
+      ? filesUnder(path.join(dir, entry.name)).map((file) => `${entry.name}/${file}`)
+      : [entry.name])).sort()
+    : []);
+  const tablesIn = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.startsWith('[')) : []);
+  const plantedAs = (dir, role) => {
+    if (role.table) {
+      const configFile = path.join(dir, contract.PROJECT_LAYOUT.roleConfigDir, role.table);
+      const config = fs.readFileSync(path.join(dir, '.codex', 'config.toml'), 'utf8');
+      return config.includes(`config_file = ${JSON.stringify(configFile)}`) && fs.readFileSync(configFile, 'utf8') === `developer_instructions = ${JSON.stringify(role.marker)}\n`;
+    }
+    const text = fs.readFileSync(path.join(dir, '.codex', 'agents', ...role.file.split('/')), 'utf8');
+    const names = text.split('\n').filter((line) => /^name\s*=/.test(line));
+    return JSON.stringify(names) === JSON.stringify(role.name === null ? [] : [`name = ${JSON.stringify(role.name)}`]) && text.includes(`developer_instructions = ${JSON.stringify(role.marker)}`);
+  };
+  const parentTree = ['.codex/agents/parent-role.toml', '.codex/config.toml', 'probe-roles/parent-table-role.toml', 'project/.codex/agents/child-role.toml'];
+  const flatHome = path.join(WORK, 'role-setup', 'flat');
+  const project = path.join(flatHome, 'project-roles-code');
+  await byScenario['project-roles-code'].setup({}, project);
+  check(JSON.stringify(filesUnder(flatHome)) === JSON.stringify([
+    'project-roles-code/.codex/agents/default.toml',
+    'project-roles-code/.codex/agents/stem-a.toml',
+    'project-roles-code/.codex/agents/sub/nested-role.toml',
+    'project-roles-code/.codex/agents/unnamed-role.toml',
+    'project-roles-code/.codex/config.toml',
+    'project-roles-code/probe-roles/table-role.toml',
+  ]) && JSON.stringify(tablesIn(path.join(project, '.codex', 'config.toml'))) === JSON.stringify(['[agents.table-role]']), 'the project role setup plants every project role in the project and nothing above it');
+  check(['fieldName', 'withoutName', 'subdirectory', 'replacedDefault', 'configTable'].every((key) => plantedAs(project, PROJECT_ROLES[key])), 'the project role setup writes each agent file with its own name field, or none, and its marker, and points the config table at its planted config file');
+  const scenarioDir = path.join(WORK, 'role-setup', 'nested', 'project-roles-parent');
+  await byScenario['project-roles-parent'].setup({}, path.join(scenarioDir, 'project'));
+  check(JSON.stringify(filesUnder(scenarioDir)) === JSON.stringify(parentTree) && JSON.stringify(tablesIn(path.join(scenarioDir, '.codex', 'config.toml'))) === JSON.stringify(['[agents.parent-table-role]']), 'the parent role setup plants the control role in the project and the agents file and config table in the directory above');
+  check(plantedAs(path.join(scenarioDir, 'project'), PROJECT_ROLES.projectControl) && plantedAs(scenarioDir, PROJECT_ROLES.parentAgentsDirectory) && plantedAs(scenarioDir, PROJECT_ROLES.parentConfigTable), 'the parent role setup writes each role with its own name and marker and points the parent config table at its planted config file');
+  const gitDir = path.join(WORK, 'role-setup', 'git', 'project-roles-parent-git');
+  await byScenario['project-roles-parent-git'].setup({}, path.join(gitDir, 'project'));
+  check(fs.existsSync(path.join(gitDir, '.git')) && !fs.existsSync(path.join(gitDir, 'project', '.git')) && JSON.stringify(filesUnder(gitDir).filter((file) => !file.startsWith('.git/'))) === JSON.stringify(parentTree), 'the git parent role setup makes the scenario directory, not the project, a git repository and plants the same roles');
+}
+
+const LATER_OVERRIDES = ['roles-no-trust-entry', 'project-roles-untrusted', 'project-roles-parent', 'project-roles-parent-git', 'project-roles-parent-git-untrusted'];
+const OLDER_TABLE = { 'roles-untrusted-project': ['the project has no trust entry'], ...Object.fromEntries(LATER_OVERRIDES.map((name) => [name, null])) };
+const CONDITION_HISTORY = { '0.157.1': OLDER_TABLE, '0.163.0': OLDER_TABLE };
+
+function recordedConditions(current, version) {
+  const scenarioOverrides = { ...current.scenarioOverrides };
+  for (const [name, list] of Object.entries(CONDITION_HISTORY[version] || {})) {
+    if (list === null) delete scenarioOverrides[name];
+    else scenarioOverrides[name] = list;
+  }
+  return { ...current, scenarioOverrides };
+}
+
 function conditionChecks(resultsByVersion) {
   const note = 'hooks trusted through config/batchWrite before the run';
   const current = probe.conditionsOf({ sandbox: { root: WORK } }, probe.SCENARIOS, { packageRoot: null });
@@ -671,8 +946,8 @@ function conditionChecks(resultsByVersion) {
   check(trustedRuns.every((name) => (current.scenarioOverrides[name] || []).includes(note)) && !(current.scenarioOverrides['exec-untrusted'] || []).includes(note), 'the runs whose setup grants hook trust say so in their conditions, and the untrusted run does not');
   const withoutLauncher = (conditions) => ({ ...conditions, launcher: undefined });
   for (const [version, results] of Object.entries(resultsByVersion)) {
-    const drift = analyze.diffPaths(withoutLauncher(results.conditions || {}), withoutLauncher(current));
-    check(drift.length === 0, `results/${version}.json conditions match the probe's scenario table${drift.length ? `: ${drift.slice(0, 3).join('; ')}` : ''}`);
+    const drift = analyze.diffPaths(withoutLauncher(results.conditions || {}), withoutLauncher(recordedConditions(current, version)));
+    check(drift.length === 0, `results/${version}.json conditions match the probe's scenario table as that recording ran it${drift.length ? `: ${drift.slice(0, 3).join('; ')}` : ''}`);
   }
 }
 
@@ -959,6 +1234,8 @@ async function main() {
   await runProcessChecks();
   await signalChecks();
   partialRunChecks();
+  trustChecks();
+  await roleSetupChecks();
   reviewerRoleChecks();
   conditionChecks(resultsByVersion);
 

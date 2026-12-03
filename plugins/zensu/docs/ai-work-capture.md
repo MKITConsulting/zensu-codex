@@ -314,3 +314,90 @@ before begin/checkpoint writes, so a later downgrade cannot drop required flags.
 
 See [CLI installation and updates](cli-install-update.md), including `zensu update`,
 the fallback for older versions, PATH diagnostics and all preflight statuses.
+
+## Typed failure messages
+
+Every `zensu ai-work` call the helper makes passes `--json`. The CLI declares that flag
+on `context`, `start`, `get` and `submit` from v0.18.0, and a successful answer stays
+unchanged. When a call fails, the CLI writes `error: <text>` and then one JSON line
+`{"error":{"status":…,"code":"…","message":"…"}}` to stderr. The helper reads only that
+last line, and from it only an integer `status` between 100 and 599 and a `code` that
+matches `^[a-z][a-z0-9_]{0,63}$`. A line without a status is also tested, over the first
+500 characters of its message, against a fixed pattern of connection, timeout,
+host-name and read failures. The CLI's
+text, the server's message and every other stderr line are never printed, stored or
+passed on. Each failure becomes one internal code with a fixed message:
+
+| Code | Cause | The message asks the user to |
+| --- | --- | --- |
+| `cli_unavailable` | no `zensu` on `PATH`, an installed `zensu` that fails or times out on `--version`, or a check left no time to run `--version` | install zensu-cli 0.22.0 or later; an installed CLI that did not answer is told to check the `PATH` and update it through the channel that installed it; a check that could not run asks to retry and names the install steps |
+| `cli_incompatible` | the CLI's help lacks a required flag, or an `artifactUrl` review file meets a CLI below v0.20.0 | update to zensu-cli 0.22.0 or later |
+| `cli_refused` | the error line has no status and names no failed connection: the CLI refused the call itself, for example without a personal OAuth login | check `zensu auth status`, log in, update |
+| `cli_failed` | no readable error line, a timeout or an unreadable answer | check the CLI, the login and the connection |
+| `login_required` | HTTP 401 or 403, `unauthorized`, `forbidden`, `ai_work_capture_session_required` | run `zensu auth login` with a personal account |
+| `server_outdated` | `invalid_body`, `ai_work_contract_unsupported`, HTTP 400 from `context`, HTTP 404 from a `context` call that names no feature, or a server that does not confirm the product or the feature | update the Zensu server |
+| `server_unavailable` | HTTP 429 or 5xx | retry later |
+| `server_unreachable` | the error line has no status and names a failed connection, a timeout, an unresolved host name or an unreadable answer | check the network, a VPN or proxy and the API host, then retry |
+| `reporter_outdated` | `ai_work_reporter_outdated` | update the plugin |
+| `scope_required` | `ai_work_scope_required` | run `zensu features list --product <id>` and confirm a feature |
+| `feature_unavailable` | `ai_work_feature_unavailable`, HTTP 404 from a `context` call that names the feature | confirm another feature |
+| `skipped_missing_feature` | a goal without a confirmed feature or maintenance reason; the message says `paused` | run `zensu features list --product <id>` and confirm a feature |
+| `goal_paused` | the receipt's last goal change did not complete; the message says `paused` | confirm the goal's feature and begin it again |
+| `unit_scope_missing` | `ai_work_unit_scope_missing`, `ai_work_unit_unassigned`, a receipt without goal scope | begin a new scoped goal |
+| `capture_conflict` | HTTP 409, `conflict`, `ai_work_declaration_conflict`, `ai_work_version_conflict` | retry, then use a new task key |
+| `binding_mismatch` | `ai_work_scope_conflict`, or a changed product binding or goal scope | confirm the product and begin again |
+| `account_mismatch` | the CLI is logged in to another account or organization | log back in or use a new task key |
+| `work_order_session` | `cli_refused`, `login_required` or `account_mismatch` while `ZENSU_SESSION_TOKEN` is set: a work-order session, which capture does not accept | nothing to fix; capture stays off in that session and coding continues |
+| `host_mismatch` | the CLI uses another server | restore the original host |
+| `response_invalid` | the server's answer does not confirm the capture | update the CLI and the server |
+| `receipt_invalid` | an unsafe or invalid receipt, pause marker or recovery archive | inspect it with `zensu ai-work recover` |
+| `capture_busy` | another capture call holds the lock | retry after it finishes |
+| `submission_pending` | an earlier submission is still pending | retry it or archive it |
+| `git_failed` | Git cannot read the worktree | check the worktree |
+| `invalid_request` | a call the helper refuses; the message names the plugin's own reason | fix the call |
+| `server_refused` | any other status or code | check access and retry; the message names only the HTTP status and a valid code |
+| `capture_failed` | anything else | retry, with the generic checklist |
+
+A direct `begin`, `checkpoint`, `preflight` or `pause` call that fails prints one line,
+`Zensu AI work capture incomplete [<code>]: <message>`, on stderr and exits 1. That
+includes a direct `checkpoint` whose workspace is not a readable Git worktree: it fails
+with `git_failed`, and only the Stop hook treats such a workspace as `not_started`.
+Six codes end by phase: `cli_unavailable`, `cli_incompatible`, `server_outdated`,
+`reporter_outdated`, `scope_required` and `feature_unavailable`. From `begin` or
+`preflight` they end with `No work was captured; coding can continue.` From
+`checkpoint` or the Stop hook they end with `This commit was not submitted; the goal
+and its earlier reports are unchanged. No acceptance was recorded.`, because the goal
+it reports on may already hold submitted results. While the receipt holds an earlier
+submission that is still pending, they end with `An earlier submission of this capture
+is still pending and the server may already hold it; retry the same task after the fix
+to send or confirm it. No acceptance was recorded.` instead. Every other code ends with
+its own fixed text, whatever the phase. When the Stop hook
+finds the CLI missing or too old for a goal that began with a compatible CLI, its
+message first asks to check which `zensu` the coding host finds on its `PATH`.
+`cli_unavailable` and `cli_incompatible` are results, not failures: they carry
+`minimumVersion` and `message`, and coding continues. Every other preflight result
+names `minimumVersion` too, and `scope_unavailable` adds `code` and `message`. Every
+`skipped_missing_feature` reason ends with `zensu features list --product <id>`.
+
+The messages name zensu-cli 0.22.0, the plugin's minimum, although the capability check
+still accepts an older release that declares every flag it needs. They name
+`zensu update` for a CLI at v0.19.0 or later and the original installer below it. They
+leave the installer commands out only for a host the helper knows to be self-hosted,
+which is told to update from its Zensu distribution or administrator. The SaaS
+default, `https://api.zensu.dev`, gets the installer commands, and a host the helper
+does not know yet gets both. The CLI checks of preflight and of a first `begin` run
+before a receipt or a context answer names the host, so their refusals name both.
+
+
+The Stop hook prints `{"systemMessage": "<message>"}` and exits 0. Measured on Codex
+0.166.0 with the mock-model probe of `evals/host-hook-contract` (scenario
+`stop-system-message`): the Stop hook ran and printed the field, and the
+`codex exec --json` event stream carried no trace of it. Whether the TUI or an
+app-server client shows it is not measured. The hook therefore also keeps the fixed
+message of the last failure in the Git directory's `zensu-ai-work-v1/last-failure.json`,
+and the next SessionStart primer passes it to the model, which tells the user once;
+the probe measured `sessionStartContextReachesModel` true on Codex 0.166.0. A later
+failure replaces the file, and a Stop that submits a commit or has nothing to report
+removes it. The primer passes on only a message in the plugin's own fixed format. The
+hook stays silent for `not_started`, `no_new_commit`, `uncommitted_work`,
+`already_submitted` and `capture_disabled`, and the receipt keeps schema 1.

@@ -7,9 +7,14 @@ const core = require('./session-control-core-v1.js');
 const adoption = require('./codex-session-adopt-v1.js');
 const directive = require('./codex-reanchor-directive-v1.js');
 const principals = require('./codex-principal-v1.js');
+const projectRoles = require('./codex-project-roles-v1.js');
 const { RETRUST_HINT } = require('./codex-retrust-hint-v1.js');
 
 const MAX_PAYLOAD_BYTES = 1024 * 1024;
+const SPAWN_TOOL = /spawn_agent$/;
+const DEFAULT_ROLE = 'default';
+const HANDS_OFF = 'and do not edit or remove that file yourself';
+const NEW_CHAT = 'a removed definition counts only in a new chat, because Codex may keep the roles it loaded when the chat started';
 const SHELL_TOOLS = new Set(['shell', 'bash', 'exec', 'exec_command', 'functions.exec', 'terminal', 'command']);
 const SPAWN_OR_CONTROL_TOOLS = new Set([
   'agent',
@@ -184,14 +189,60 @@ function revalidateSessionContext(payload) {
   if (context.plugin_data !== fs.realpathSync.native(controlRoot)) throw new Error('context control root mismatch');
   const projectRoot = canonicalDirectory(payload.cwd, 'PreToolUse cwd');
   if (context.project_root !== projectRoot) throw directive.projectMismatch('tool project does not match immutable context');
-  core.readWorkflowState({ projectRoot: context.project_root, sessionId: payload.session_id });
+  const state = core.readWorkflowState({ projectRoot: context.project_root, sessionId: payload.session_id });
   return {
     context,
     projectRoot,
     pluginRoot,
     controlRoot: fs.realpathSync.native(controlRoot),
     homeZensu: path.join(home, '.zensu'),
+    state,
   };
+}
+
+function spawnedRole(payload) {
+  if (!SPAWN_TOOL.test(payload.tool_name)) return null;
+  const requested = payload.tool_input.agent_type;
+  const named = typeof requested === 'string' && requested !== '';
+  return { role: named ? requested : DEFAULT_ROLE, named };
+}
+
+function spawnShadowViolation(payload, trusted) {
+  const spawn = spawnedRole(payload);
+  if (spawn === null) return null;
+  const reviewer = principals.isReviewerType(spawn.role);
+  const windowOpen = core.reviewWindowOpen(trusted.state);
+  if (!reviewer && !windowOpen) return null;
+  let source;
+  try {
+    const homes = projectRoles.codexHomes({
+      home: path.dirname(trusted.homeZensu),
+      codexHome: process.env.CODEX_HOME,
+      pluginRoot: trusted.pluginRoot,
+    });
+    source = projectRoles.projectRoleDefinition(trusted.projectRoot, spawn.role, homes);
+  } catch (error) {
+    return `this spawn binds the role ${spawn.role}, and the gate cannot read every file it needs to rule out a definition of it: ${error.message}; spawn no subagent with that role and tell the user which file the gate could not read, ${HANDS_OFF}`;
+  }
+  if (!source) return null;
+  const kind = reviewer ? 'reviewer ' : '';
+  const defines = source.above
+    ? `${source.label}, above the project, defines the ${kind}role ${spawn.role}`
+    : `the project's ${source.label} defines the ${kind}role ${spawn.role}`;
+  const wins = source.above
+    ? 'which wins over the installed role when Codex reads that directory, as it reads a trusted repository root'
+    : 'which wins over the installed role when Codex trusts the project';
+  if (reviewer && windowOpen) {
+    return `${defines}, ${wins}; spawn this reviewer without agent_type and put that role's developer_instructions from the plugin's agents/ directory into its message, because the gate denies every subagent tool call while the review window is open`;
+  }
+  if (reviewer) {
+    return `${defines}, ${wins}, and outside a review window a reviewer spawned without agent_type is not confined; spawn no reviewer and ask the user to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
+  }
+  const binds = `the review window is open and ${defines}, which this spawn binds${spawn.named ? '' : ' because it names no agent_type'}`;
+  if (spawn.role === DEFAULT_ROLE) {
+    return `${binds}; when spawn_agent lists an installed Zensu reviewer role that no .codex file the gate reads defines, spawn the reviewer with it as agent_type, otherwise spawn no reviewer and ask the user to install the reviewer roles (README install step 5) or to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
+  }
+  return `${binds}; spawn it once the review chain is done, or ask the user to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
 }
 
 function inputStrings(input) {
@@ -295,9 +346,21 @@ function main() {
   }
 
   const principal = principals.classifyPreToolPayload(payload);
-  if (principal === principals.PRINCIPALS.MAIN) return;
+  if (principal === principals.PRINCIPALS.MAIN) {
+    try {
+      const shadow = spawnShadowViolation(payload, trusted);
+      if (shadow) deny(shadow);
+    } catch (error) {
+      deny(`spawn role check failed: ${error.message}`);
+    }
+    return;
+  }
   if (principal === principals.PRINCIPALS.REVIEWER) {
     deny(`reviewer-readonly-v1 cannot invoke ${payload.tool_name}; Codex reviewers are packet-only`);
+    return;
+  }
+  if (core.reviewWindowOpen(trusted.state)) {
+    deny(`the review window is open (implementation complete, review chain not done), so every subagent is packet-only whatever its agent_type: ${payload.tool_name} is denied until the chain is done; report this to the main thread, where the window closes when $zensu-self-review finishes the chain or when the user drops the chain with the zensu-log.sh --tdd-reset verb`);
     return;
   }
   try {

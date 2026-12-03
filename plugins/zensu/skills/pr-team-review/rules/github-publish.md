@@ -107,7 +107,7 @@ If scopes missing: `gh auth refresh -s repo`.
 | 403 | Scope missing OR fine-grained token restriction | `gh auth refresh -s repo` |
 | 404 | PR doesn't exist OR no read access | Verify PR URL + repo membership |
 | 422 (line out of diff) | Inline `line` not in any diff hunk | Drop comment, refetch diff to find valid line, retry |
-| 422 (commit_id mismatch) | Head SHA changed since fetch | Re-run `git rev-parse pr-<n>-review`, update payload, retry |
+| 422 (commit_id mismatch) | Head SHA changed since fetch | Re-run the forced fetch of SKILL.md A.1 step 5 and `git rev-parse pr-<n>-review`, update payload, retry |
 | 500 / 502 | GitHub transient | Wait 30s, retry once |
 
 For 422 line-out-of-diff: identify the offending comment(s) by binary search — `jq 'del(.comments[<i>])' payload.json > shrunk.json` and retry until POST succeeds.

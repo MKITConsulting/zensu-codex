@@ -42,12 +42,6 @@ else
   check "C4 gated by hooks.tddReminder (zensu_hook_enabled tddReminder)" FAIL
 fi
 
-if grep -qF 'UserPromptSubmit' "$HOOK" && grep -qF 'hookEventName' "$HOOK" && grep -qF 'additionalContext' "$HOOK"; then
-  check "C5 builds UserPromptSubmit additionalContext" PASS
-else
-  check "C5 builds UserPromptSubmit additionalContext" FAIL
-fi
-
 payload() {
   node -e 'process.stdout.write(JSON.stringify({prompt:process.argv[1],session_id:process.argv[2]||"t"}))' "$1" "$2"
 }
@@ -64,6 +58,7 @@ fired() {
         const j=JSON.parse(s);
         const o=j.hookSpecificOutput||{};
         const ac=o.additionalContext||"";
+        if (ac.includes("A Zensu workflow is already running.")) {process.stdout.write("ACTIVE");return;}
         const ok=(o.hookEventName==="UserPromptSubmit")&&/\$zensu-tdd/.test(ac)&&/ASK the user/.test(ac);
         process.stdout.write(ok?"FIRED":"NOMATCH");
       }catch(_){process.stdout.write("BADJSON");}
@@ -102,7 +97,7 @@ OUT9="$(payload "implement a debounce helper" "s9" | env CLAUDE_PLUGIN_ROOT="$PL
 [ "$OUT9" = "EMPTY" ] && check "C9 hooks.tddReminder:false -> silent (opt-out honored)" PASS || check "C9 disabled silent (got '$OUT9')" FAIL
 rm -rf "$P9"
 
-# C10 — an active TDD session -> silent (the TDD flow owns the reminder there).
+# C10 — an active TDD session -> permit explicit switches for future work without restarting the chain.
 P10="$(mktemp -d -t tddrem-XXXXXX)"
 HOME10="$P10/.test-home"
 mkdir -p "$HOME10"
@@ -120,7 +115,7 @@ CORE="$SESSION_CORE" PROJECT="$P10" node -e '
   }, (state) => ({ ...state, phase: "IMPL", history: [], active: true, vanilla: true }));
 '
 OUT10="$(payload "add validation to the parser" "s10" | env HOME="$HOME10" CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR" CLAUDE_PROJECT_DIR="$P10" ZENSU_CONFIG="$NO_CONFIG" bash "$HOOK" 2>/dev/null | fired)"
-[ "$OUT10" = "EMPTY" ] && check "C10 active TDD session -> silent" PASS || check "C10 active-session silence (got '$OUT10')" FAIL
+[ "$OUT10" = "ACTIVE" ] && check "C10 active TDD session -> continue current chain" PASS || check "C10 active-chain reminder (got '$OUT10')" FAIL
 rm -rf "$P10"
 
 # C11 — config.example.json registers the flag.
@@ -177,7 +172,7 @@ CORE="$SESSION_CORE" PROJECT="$P14" node -e '
 '
 OUT14="$(node -e 'process.stdout.write(JSON.stringify({prompt:"add validation to the parser "+"x".repeat(1200000),session_id:"s14"}))' \
   | env HOME="$HOME14" CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR" CLAUDE_PROJECT_DIR="$P14" ZENSU_CONFIG="$NO_CONFIG" bash "$HOOK" 2>/dev/null | fired)"
-[ "$OUT14" = "EMPTY" ] && check "C14 a payload too large for one environment entry still sees the active TDD session -> silent" PASS || check "C14 oversized payload in an active session (got '$OUT14')" FAIL
+[ "$OUT14" = "ACTIVE" ] && check "C14 a payload too large for one environment entry still sees the active TDD session -> continue current chain" PASS || check "C14 oversized payload in an active session (got '$OUT14')" FAIL
 rm -rf "$P14"
 
 P15="$(mktemp -d -t tddrem-XXXXXX)"
@@ -207,6 +202,35 @@ OUT17="$(cwd_payload "implement a debounce helper" "s17" "$P16/on" \
   | env -u CLAUDE_PROJECT_DIR -u ZENSU_CONFIG HOME="$P16/.test-home" CLAUDE_PLUGIN_ROOT="$PLUGIN_DIR" bash "$HOOK" 2>/dev/null | fired)"
 [ "$OUT17" = "FIRED" ] && check "C17 a project config in the payload cwd with hooks.tddReminder:true -> fires" PASS || check "C17 payload-cwd project opt-in (got '$OUT17')" FAIL
 rm -rf "$P16"
+
+# The primer can be the only instruction in a chat with the per-turn reminder
+# disabled. Check both emitted instructions in both modes.
+P18="$(mktemp -d -t tddrem-XXXXXX)"
+mkdir -p "$P18/.test-home"
+for strict in false true; do
+  printf '{"hooks":{"tddImplementation":%s}}' "$strict" > "$P18/config.json"
+  for hook in "$HOOK" "$PLUGIN_DIR/hooks/session-start-primer.sh"; do
+    if cwd_payload "go ahead" "s18" "$P18" \
+      | env HOME="$P18/.test-home" ZENSU_CONFIG="$P18/config.json" bash "$hook" \
+      | node -e '
+          const { additionalContext: text } = JSON.parse(require("fs").readFileSync(0)).hookSpecificOutput;
+          const required = [/final response and end the turn/i, /do not use an asynchronous question tool/i,
+            /no tool calls|or call any tools while waiting/i, /for this session/i, /ambiguous/i];
+          process.exit(required.every((rule) => rule.test(text)) ? 0 : 1);
+        '; then
+      check "$(basename "$hook"), strict=$strict: an open choice ends the turn" PASS
+    else
+      check "$(basename "$hook"), strict=$strict: an open choice ends the turn" FAIL
+    fi
+  done
+done
+rm -rf "$P18"
+
+if node --test "$(dirname "$0")/workflow-choice.test.js"; then
+  check "session choice lifecycle through the plugin hooks" PASS
+else
+  check "session choice lifecycle through the plugin hooks" FAIL
+fi
 
 echo "----"
 echo "test-tdd-reminder-hook: $PASS PASS / $FAIL FAIL"
