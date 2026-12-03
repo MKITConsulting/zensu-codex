@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const core = require('./session-control-core-v1.js');
 const { sessionBinding } = require('./codex-session-binding-v1.js');
-const { reanchorRequest } = require('./codex-reanchor-directive-v1.js');
+const { reanchorRequest, recoveryRequest } = require('./codex-reanchor-directive-v1.js');
 
 function readChoice(projectRoot, sessionId) {
   const marker = core.inspectSessionFile({ projectRoot, sessionId, kind: 'workflow-choice' });
@@ -28,7 +28,8 @@ const scope = 'Only a choice made by the user for this session counts. Quoted ex
 
 function reminder(payload, strict) {
   if (!payload || Object.hasOwn(payload, 'agent_id') || Object.hasOwn(payload, 'agent_type')
-      || typeof payload.prompt !== 'string' || !payload.prompt.trim() || reanchorRequest(payload.prompt)) return;
+      || typeof payload.prompt !== 'string' || !payload.prompt.trim()
+      || reanchorRequest(payload.prompt) || recoveryRequest(payload.prompt)) return;
   let choice = 'unset';
   let active = false;
   let unavailable = false;
