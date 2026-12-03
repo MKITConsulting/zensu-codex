@@ -49,13 +49,13 @@ function reminder(payload, strict) {
   const start = strict ? 'Executing via $zensu-tdd' : 'Executing via $zensu-tdd (vanilla mode)';
   const parts = [
     strict ? 'Zensu TDD reminder.' : 'Zensu workflow reminder (vanilla implementation mode).',
-    'Handle an explicit switch even on its own. Otherwise IGNORE this reminder for questions, reviews, planning, prose and static configuration. It applies before changes to executable code, rendered styles or runtime configuration.',
+    'Handle an explicit switch even on its own. Complete read-only research, inspection and planning without asking for a workflow choice. If the request also calls for implementation, answer its research questions first. IGNORE this reminder for read-only tasks, reviews, prose, comments and static configuration.',
   ];
   if (choice === 'unset') {
     if (unavailable) parts.push('Session preference storage is unavailable. Reuse an explicit choice already made in this chat if known.');
     parts.push(
       'Use an explicit session preference (for example "use tdd" or "no tdd"). In unattended Auto Mode with no choice, run the workflow for the task without saving a preference.',
-      `If the choice is open, ASK the user in their language: "Use ${workflow} or implement directly for this session?" Explain that they can switch later.`,
+      `Only when your next action would be the first concrete edit to executable code, rendered styles or runtime configuration and the choice is open, ASK the user in their language: "Use ${workflow} or implement directly for this session?" Explain that they can switch later.`,
       'Put the question in your final response and end the turn immediately. Do not use an asynchronous question tool. Make no tool calls while waiting. If the reply is ambiguous, ask for clarification and end the turn again.',
     );
   } else {

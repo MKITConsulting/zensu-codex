@@ -34,7 +34,9 @@ the `zensu-*` skills, and the `zensu-*` subagents are available. Run
   security classification before coding.
 
 ## Code changes and the session workflow choice
-Plan each code change first. On the first implementation task, ask the user
+Research and plan without a workflow question. If a request also calls for
+implementation, answer its research questions first. Immediately before the first
+edit to executable code, rendered styles or runtime configuration, ask the user
 whether to use `$zensu-tdd` or implement directly for this session, unless the
 user already chose. Ask in the final response and end the turn. Leave tools
 idle while waiting. Clarify an ambiguous reply in the same way.

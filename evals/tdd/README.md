@@ -17,9 +17,11 @@ fixture and asserting on the plugin's **post-run state**, not on model prose.
 - To reproduce the workflow-choice regression, run `node evals/tdd/workflow-choice.js`
   from the repository root with an authenticated Codex CLI. This local live
   model test uses a temporary writable project and an isolated session binding.
-  It checks that an ambiguous reply leaves tools idle, a direct reply is saved,
-  and a follow-up task runs with only the saved choice and no conversation
-  history. It then verifies an explicit switch through the session helper.
+  It checks both the startup primer and the prompt reminder. Codex must answer
+  an inventory question without asking about the workflow. On a mixed request
+  it must report the inventory and wait for an explicit choice before editing
+  the renderer. The test also checks an ambiguous reply, reuse of a saved
+  choice without conversation history, and an explicit switch.
 - Structure only (no API): `bash run.sh --self-check` — also runs in
   `tests/run-all.sh --self-check`.
 - Live (COSTS API credits, needs `codex` authed + `promptfoo`/`npx`):

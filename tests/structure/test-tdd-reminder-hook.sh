@@ -214,13 +214,16 @@ for strict in false true; do
       | env HOME="$P18/.test-home" ZENSU_CONFIG="$P18/config.json" bash "$hook" \
       | node -e '
           const { additionalContext: text } = JSON.parse(require("fs").readFileSync(0)).hookSpecificOutput;
-          const required = [/final response and end the turn/i, /do not use an asynchronous question tool/i,
+          const required = [/read-only research, inspection and planning without asking/i,
+            /answer its research questions first/i,
+            /only when your next action would be the first concrete edit to executable code, rendered styles or runtime configuration/i,
+            /final response and end the turn/i, /do not use an asynchronous question tool/i,
             /no tool calls|or call any tools while waiting/i, /for this session/i, /ambiguous/i];
           process.exit(required.every((rule) => rule.test(text)) ? 0 : 1);
         '; then
-      check "$(basename "$hook"), strict=$strict: an open choice ends the turn" PASS
+      check "$(basename "$hook"), strict=$strict: finish research, then ask and wait at the first code edit" PASS
     else
-      check "$(basename "$hook"), strict=$strict: an open choice ends the turn" FAIL
+      check "$(basename "$hook"), strict=$strict: finish research, then ask and wait at the first code edit" FAIL
     fi
   done
 done
