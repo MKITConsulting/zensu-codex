@@ -746,6 +746,22 @@ assert_nested "a reviewer role in the repository root two levels above the proje
 assert_cli "the role check command reports the repository root role and an undefined default" 1 "$(printf '%s\n%s' 'zensu-review-aspect defined ../../.codex/agents/x.toml' 'default undefined')" "" zensu-review-aspect default
 assert_cli "the role check command skips a .codex that is the Codex home" 0 "$(printf '%s\n%s' 'zensu-review-aspect undefined' 'default undefined')" "$ROOT_CODEX" zensu-review-aspect default
 assert_cli "the role check command refuses a call without a role" 2 "" ""
+
+assert_no_home() {
+  local label="$1" out status err
+  shift
+  out="$(cd "$NESTED" && env -u CODEX_HOME "$@" node "$PLUGIN/hooks/lib/codex-project-roles-v1.js" zensu-review-aspect 2>"$TMP/no-home.err")"
+  status=$?
+  err="$(cat "$TMP/no-home.err")"
+  if [ "$status" = 2 ] && [ -z "$out" ] && [ "$err" = 'codex-project-roles-v1.js: HOME is not set' ]; then
+    check "$label" PASS
+  else
+    check "$label (status $status, output: ${out:-none}, error: ${err:-none})" FAIL
+  fi
+}
+
+assert_no_home "the role check command refuses to run without HOME" -u HOME
+assert_no_home "the role check command refuses to run with an empty HOME" HOME=
 mkdir "$NESTED/.git"
 assert_nested "a .git in the project does not stop the walk" deny collaborationspawn_agent "$ASPECT_SPAWN" "../../.codex/agents/x.toml, above the project, defines the reviewer role zensu-review-aspect"
 rmdir "$NESTED/.git"
@@ -859,11 +875,16 @@ if [ "$HOME_READER_STATUS" = 0 ] && [ "$HOME_READER" = "$(printf '%s\n%s' 'zensu
 else
   check "the role check command skips the installed roles in the Codex home (status $HOME_READER_STATUS, output: ${HOME_READER:-none})" FAIL
 fi
+mkdir -p "$HOME_PROJECT/.codex/agents"
+printf '%s\n' 'name = "default"' > "$HOME_PROJECT/.codex/agents/default.toml"
+assert_home "a project default role leaves an unbound spawn of a project under HOME outside the review window" allow "" collaborationspawn_agent "$UNBOUND_SPAWN"
 home_chain --tdd-begin
 home_chain --tdd-complete
+assert_home "the gate sees the review window open for the project under HOME" deny "" collaborationspawn_agent "$UNBOUND_SPAWN" "the review window is open and the project's .codex/agents/default.toml defines the role default, which this spawn binds because it names no agent_type"
 assert_home "inside the review window the installed roles in the Codex home leave a bound aspect spawn" allow "" collaborationspawn_agent "$ASPECT_SPAWN"
 home_chain --chain-done
 home_chain --tdd-reset
+rm -rf "$HOME_PROJECT/.codex"
 mkdir -p "$HOME_NATIVE/work/.codex/agents"
 cp "$INSTALLED_ROLES/zensu-review-aspect.toml" "$HOME_NATIVE/work/.codex/agents/"
 assert_home "the same installed role file in a .codex above the project that is no Codex home denies the spawn" deny "" collaborationspawn_agent "$ASPECT_SPAWN" "../.codex/agents/zensu-review-aspect.toml, above the project, defines the reviewer role zensu-review-aspect"

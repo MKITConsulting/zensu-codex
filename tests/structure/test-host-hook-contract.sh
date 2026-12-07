@@ -847,6 +847,9 @@ function trustChecks() {
   const config = '[projects."/P/a"]\ntrust_level = "trusted"\n\n[projects."/P/b"]\nother = 1\n\n[features]\ntrust_level = "untrusted"\n';
   check(probe.trustLevelIn(config, '/P/a') === 'trusted' && probe.trustLevelIn(config, '/P/b') === 'absent' && probe.trustLevelIn(config, '/P/c') === 'absent', 'trustLevelIn reads the trust level of one project table and stops at the next table');
   check(probe.trustLevelIn("[projects.'/P/a']\ntrust_level = \"trusted\"\n", '/P/a') === null, 'trustLevelIn reads a project table in a form it does not parse as unknown, never as absent');
+  const unparsedTrust = ['projects."/P/a".trust_level = "trusted"\n', '[projects]\n"/P/a".trust_level = "trusted"\n', '[projects]\n"/P/a" = { trust_level = "trusted" }\n', '[projects."/P/a"]\ntrust_level = """trusted"""\n', '[projects."/P/a"]\ntrust_level = ["trusted"]\n'];
+  check(unparsedTrust.every((text) => probe.trustLevelIn(text, '/P/a') === null), 'trustLevelIn reads a dotted key, an inline table and a trust level value it does not parse as unknown, never as absent');
+  check(probe.trustLevelIn("[projects.\"/P/a\"]\ntrust_level = 'untrusted'\n", '/P/a') === 'untrusted' && probe.trustLevelIn('[projects."/P/a"]\r\ntrust_level = "trusted" # set by codex\r\n', '/P/a') === 'trusted', 'trustLevelIn reads a literal string, a trailing comment and CRLF line ends');
   const roundTrip = (name, dir) => probe.trustLevelIn(probe.trustTableLines(probe.trustEntriesOf('/P', byScenario[name])).join('\n'), dir);
   check(roundTrip('roles-code', '/P/roles-code') === 'trusted' && roundTrip('roles-untrusted-project', '/P/roles-untrusted-project') === 'untrusted' && roundTrip('project-roles-parent-git-untrusted', '/P/project-roles-parent-git-untrusted') === 'untrusted' && roundTrip('project-roles-parent-git-untrusted', '/P/project-roles-parent-git-untrusted/project') === 'trusted' && roundTrip('roles-no-trust-entry', '/P/roles-no-trust-entry') === 'absent', 'trustLevelIn reads back every trust table the probe writes');
   let refusedTrust = '';
@@ -868,11 +871,13 @@ function trustChecks() {
   const next = step(body(accepted('fieldName'), waited('fieldName')))[0];
   const skipped = step(body(accepted('fieldName'), waited('fieldName'), refusedSpawn('fileStem')))[0];
   const done = step(body(accepted('fieldName'), waited('fieldName'), refusedSpawn('fileStem'), accepted('defaultOmitted'), waited('defaultOmitted')))[0];
-  check(first.callId === ROLE_SPAWNS.fieldName.callId && first.arguments.agent_type === 'field-a' && first.arguments.task_name === ROLE_SPAWNS.fieldName.taskName && first.arguments.fork_turns === 'none'
+  check(first.callId === ROLE_SPAWNS.fieldName.callId && first.arguments.agent_type === 'field-a' && first.arguments.task_name === ROLE_SPAWNS.fieldName.taskName && first.arguments.fork_turns === 'none' && first.arguments.message === ROLE_SPAWNS.fieldName.prompt
     && wait.name === 'wait_agent' && wait.callId === ROLE_SPAWNS.fieldName.waitId
-    && next.callId === ROLE_SPAWNS.fileStem.callId
-    && skipped.callId === ROLE_SPAWNS.defaultOmitted.callId && !Object.prototype.hasOwnProperty.call(skipped.arguments, 'agent_type')
-    && done.type === 'message', 'spawnSequence waits for each accepted spawn, skips the wait after a refused one, leaves agent_type out of the default spawn and then finishes');
+    && next.callId === ROLE_SPAWNS.fileStem.callId && next.arguments.message === ROLE_SPAWNS.fileStem.prompt
+    && skipped.callId === ROLE_SPAWNS.defaultOmitted.callId && !Object.prototype.hasOwnProperty.call(skipped.arguments, 'agent_type') && skipped.arguments.message === ROLE_SPAWNS.defaultOmitted.prompt
+    && done.type === 'message', 'spawnSequence sends each spawn its own prompt, waits for each accepted spawn, skips the wait after a refused one, leaves agent_type out of the default spawn and then finishes');
+  const roleSpawns = Object.values(ROLE_SPAWNS);
+  check(roleSpawns.every((spawn) => spawn.prompt.includes(spawn.childMarker) && roleSpawns.filter((other) => other.prompt.includes(spawn.childMarker)).length === 1), 'each role spawn prompt carries the child marker the analyzer looks for, and no other role spawn prompt carries it');
 }
 
 function reviewerRoleChecks() {

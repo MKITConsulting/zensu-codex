@@ -1235,16 +1235,17 @@ function trustNoteOf(scenario) {
 }
 
 function trustLevelIn(text, dir) {
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
   const start = lines.findIndex((line) => line.trim() === `[projects.${tomlString(dir)}]`);
   if (start === -1) {
-    const keys = [`"${dir}"`, `'${dir}'`];
-    return lines.some((line) => /^\s*\[/.test(line) && keys.some((key) => line.includes(key))) ? null : 'absent';
+    const keys = [tomlString(dir), `"${dir}"`, `'${dir}'`];
+    return lines.some((line) => keys.some((key) => line.includes(key))) ? null : 'absent';
   }
   for (const line of lines.slice(start + 1)) {
     if (/^\s*\[/.test(line)) break;
-    const match = /^\s*trust_level\s*=\s*"([^"]*)"/.exec(line);
-    if (match) return match[1];
+    const match = /^\s*trust_level\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(line);
+    if (match) return match[1] === undefined ? match[2] : match[1];
+    if (/^\s*trust_level\s*=/.test(line)) return null;
   }
   return 'absent';
 }
