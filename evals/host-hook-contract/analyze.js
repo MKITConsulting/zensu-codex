@@ -1304,7 +1304,7 @@ function codeModeNaming(run) {
     reusedFinishedTaskName: finished ? spawnAttempt(run, CALLS.namesReuse, MARKERS.reusedSpawn) : unverified(reason),
     forkTurns: {
       declaredDefault,
-      none: forkTurnsView(run, underscored, MARKERS.namedSpawn),
+      none: underscored.accepted === false ? unverified('the underscored spawn was not accepted') : forkTurnsView(run, underscored, MARKERS.namedSpawn),
       omitted: forkTurnsView(run, spawnAttempt(run, CALLS.namesFork, MARKERS.forkedSpawn), MARKERS.forkedSpawn),
     },
   };
