@@ -1243,14 +1243,17 @@ function listedAgents(agents) {
   return agents.map((agent) => ({ path: withoutTaskNames(agent.agent_name), status: statusName(agent.agent_status) })).sort(byPathAndStatus);
 }
 
-function finishedAgentView(run, underscored) {
+function failedSpawnReason(attempt, label, { quoteRefusal = false } = {}) {
+  if (attempt.accepted === true) return null;
+  if (attempt.accepted !== false) return `the ${label} spawn produced no output`;
+  return quoteRefusal ? `the ${label} spawn was not accepted: ${attempt.refusal}` : `the ${label} spawn was not accepted`;
+}
+
+function finishedAgentView(run, failure) {
   const agents = agentList(run);
   const noList = unverified('the list_agents call returned no agents list');
-  const spawned = parseJson(callOutput(run, CALLS.namesSpawn, 'root') || '');
-  if (underscored.accepted !== true || !spawned || typeof spawned.task_name !== 'string') {
-    const reason = underscored.accepted === undefined ? 'the underscored spawn produced no output' : 'the underscored spawn was not accepted';
-    return { finished: false, reason, view: agents ? { agents: listedAgents(agents), listsFinishedAgent: unverified(reason) } : noList };
-  }
+  if (failure) return { finished: false, reason: failure, view: agents ? { agents: listedAgents(agents), listsFinishedAgent: unverified(failure) } : noList };
+  const spawned = parseJson(callOutput(run, CALLS.namesSpawn, 'root'));
   const waited = parseJson(callOutput(run, CALLS.namesWait, 'root') || '');
   const waitEnded = Boolean(waited && waited.timed_out === false);
   if (!agents) {
@@ -1279,9 +1282,8 @@ function spawnedChild(run, marker) {
   return ((run && run.requests) || []).filter(isSubagentBody).find((body) => inputOf(body).some((item) => item.type === 'agent_message' && JSON.stringify(item).includes(marker))) || null;
 }
 
-function forkTurnsView(run, attempt, marker) {
-  if (attempt.unverified) return attempt;
-  return attempt.accepted ? { accepted: true, childHistory: childHistory(run, spawnedChild(run, marker)) } : { accepted: false };
+function forkTurnsView(run, marker, failure) {
+  return failure ? unverified(failure) : { accepted: true, childHistory: childHistory(run, spawnedChild(run, marker)) };
 }
 
 function codeModeNaming(run) {
@@ -1291,7 +1293,9 @@ function codeModeNaming(run) {
   const fork = properties.fork_turns;
   const declared = fork ? /Defaults to `([^`]+)`/.exec(fork.description || '') : null;
   const underscored = spawnAttempt(run, CALLS.namesSpawn, MARKERS.namedSpawn);
-  const { finished, reason, view } = finishedAgentView(run, underscored);
+  const underscoredFailure = failedSpawnReason(underscored, 'underscored');
+  const forked = spawnAttempt(run, CALLS.namesFork, MARKERS.forkedSpawn);
+  const { finished, reason, view } = finishedAgentView(run, underscoredFailure);
   let declaredDefault = unverified('spawn_agent declares no fork_turns default');
   if (fork && typeof fork.default === 'string') declaredDefault = fork.default;
   else if (declared) declaredDefault = declared[1];
@@ -1304,8 +1308,8 @@ function codeModeNaming(run) {
     reusedFinishedTaskName: finished ? spawnAttempt(run, CALLS.namesReuse, MARKERS.reusedSpawn) : unverified(reason),
     forkTurns: {
       declaredDefault,
-      none: underscored.accepted === false ? unverified('the underscored spawn was not accepted') : forkTurnsView(run, underscored, MARKERS.namedSpawn),
-      omitted: forkTurnsView(run, spawnAttempt(run, CALLS.namesFork, MARKERS.forkedSpawn), MARKERS.forkedSpawn),
+      none: forkTurnsView(run, MARKERS.namedSpawn, underscoredFailure),
+      omitted: forkTurnsView(run, MARKERS.forkedSpawn, failedSpawnReason(forked, 'forked', { quoteRefusal: true })),
     },
   };
 }

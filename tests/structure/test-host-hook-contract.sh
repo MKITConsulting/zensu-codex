@@ -91,19 +91,20 @@ const CLASSIC_SPAWN_TOOL = { type: 'namespace', name: 'multi_agent_v1', tools: [
 const newTask = (marker) => ({ type: 'agent_message', content: [{ type: 'input_text', text: 'Message Type: NEW_TASK' }, { type: 'encrypted_content', encrypted_content: `${marker}: reply and finish.` }] });
 const spawnRecord = (event, marker) => hook(event, { tool_name: 'collaborationspawn_agent', tool_input: { task_name: 'x', message: `${marker}: reply and finish.` } });
 
-function namesRun({ listed, listText, waitTimedOut = false, hyphenOutput = 'agent_name must use only lowercase letters, digits, and underscores', namedOutput = `{"task_name":"/root/${SPAWN_NAMES.named}"}`, forkedChildFirst = false } = {}) {
+function namesRun({ listed, listText, waitTimedOut = false, hyphenOutput = 'agent_name must use only lowercase letters, digits, and underscores', namedOutput = `{"task_name":"/root/${SPAWN_NAMES.named}"}`, forkOutput = `{"task_name":"/root/${SPAWN_NAMES.forked}"}`, forkedChildFirst = false } = {}) {
   const agents = listed || [{ agent_name: '/root', agent_status: 'running' }, { agent_name: `/root/${SPAWN_NAMES.named}`, agent_status: { completed: 'probe subagent: done.' } }];
   const forkedChild = sub('c2', 't1', [{ type: 'message', role: 'user', content: contract.execPrompt('spawn-code-names') }, { type: 'function_call_output', call_id: CALLS.namesFork, output: 'aborted' }, newTask(MARKERS.forkedSpawn)]);
-  const forkOutput = output(CALLS.namesFork, `{"task_name":"/root/${SPAWN_NAMES.forked}"}`);
+  const outputs = (callId, text) => (text === null ? [] : [output(callId, text)]);
+  const forkOutputs = outputs(CALLS.namesFork, forkOutput);
   return run('spawn-code-names', [
     { tools: [NAMES_SPAWN_TOOL], input: [] },
     output(CALLS.namesHyphen, hyphenOutput),
-    output(CALLS.namesSpawn, namedOutput),
+    ...outputs(CALLS.namesSpawn, namedOutput),
     sub('c1', 't1', [{ type: 'message', role: 'user', content: '<environment_context>' }, newTask(MARKERS.namedSpawn)]),
     output(CALLS.namesWait, JSON.stringify({ message: 'Wait completed.', timed_out: waitTimedOut })),
     output(CALLS.namesList, listText === undefined ? JSON.stringify({ agents }) : listText),
     output(CALLS.namesReuse, `agent path \`/root/${SPAWN_NAMES.named}\` already exists`),
-    ...(forkedChildFirst ? [forkedChild, forkOutput] : [forkOutput, forkedChild]),
+    ...(forkedChildFirst ? [forkedChild, ...forkOutputs] : [...forkOutputs, forkedChild]),
   ], [
     spawnRecord('PreToolUse', MARKERS.hyphenSpawn),
     spawnRecord('PreToolUse', MARKERS.namedSpawn),
@@ -817,6 +818,15 @@ function partialRunChecks() {
   check(/no agents list/.test(noListTimedOut.reusedFinishedTaskName.unverified || ''), 'without an agents list and a finished wait the re-spawn reads unverified with that reason');
   const refused = derive([namesRun({ namedOutput: 'agent_name must use only lowercase letters, digits, and underscores' })]).spawnNaming.codeMode;
   check(refused.underscoredTaskName.accepted === false && refused.reusedFinishedTaskName.unverified === 'the underscored spawn was not accepted' && refused.listAgentsAfterFinish.listsFinishedAgent.unverified === 'the underscored spawn was not accepted' && refused.forkTurns.none.unverified === 'the underscored spawn was not accepted' && refused.forkTurns.omitted.accepted === true, 'a refused underscored spawn names itself as the reason the finish facts and the fork_turns none fact are unverified');
+  const taskNameRule = 'agent_name must use only lowercase letters, digits, and underscores';
+  const bothRefused = derive([namesRun({ namedOutput: taskNameRule, forkOutput: taskNameRule })]).spawnNaming.codeMode.forkTurns;
+  check(bothRefused.none.unverified === 'the underscored spawn was not accepted' && bothRefused.omitted.unverified === `the forked spawn was not accepted: ${taskNameRule}` && Object.keys(bothRefused.none).length === 1 && Object.keys(bothRefused.omitted).length === 1, 'a refused forked spawn reads the omitted fork_turns fact as unverified and quotes the refusal that no other fact records');
+  const forkRefused = derive([namesRun({ forkOutput: 'fork_turns is required' })]).spawnNaming.codeMode.forkTurns;
+  check(forkRefused.none.accepted === true && forkRefused.omitted.unverified === 'the forked spawn was not accepted: fork_turns is required', 'a refused forked spawn leaves the none fact of an accepted underscored spawn measured');
+  const silentNamed = derive([namesRun({ namedOutput: null })]).spawnNaming.codeMode;
+  check(silentNamed.underscoredTaskName.unverified === 'the spawn call produced no output' && silentNamed.forkTurns.none.unverified === 'the underscored spawn produced no output' && silentNamed.reusedFinishedTaskName.unverified === 'the underscored spawn produced no output' && silentNamed.listAgentsAfterFinish.listsFinishedAgent.unverified === 'the underscored spawn produced no output' && silentNamed.forkTurns.omitted.accepted === true, 'an underscored spawn without output names itself as the reason its facts are unverified and leaves the omitted fact measured');
+  const silentFork = derive([namesRun({ forkOutput: null })]).spawnNaming.codeMode.forkTurns;
+  check(silentFork.none.accepted === true && silentFork.omitted.unverified === 'the forked spawn produced no output', 'a forked spawn without output reads the omitted fork_turns fact as unverified');
   const silentRoles = derive([run('project-roles-code', [{ input: [] }])]).projectRoles;
   check(silentRoles.trustedProject.fieldName.unverified === 'the spawn produced no output' && isUnverified(silentRoles.untrustedProject) && isUnverified(silentRoles.parentDirectory.trustedRepositoryRoot) && isUnverified(silentRoles.mainThreadSpawn.codeMode), 'project role views read unverified without their scenario or without the root call output of a spawn');
   const unreached = derive([run('project-roles-untrusted', [])]).projectRoles.untrustedProject;
