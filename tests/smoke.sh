@@ -166,8 +166,7 @@ for M in RED_WRITE RED_RUN RED_FAIL IMPL GREEN_RUN GREEN_PASS; do
 done
 printf '%s' "$TOPBLOCK" | grep -qi "REQUIRED on every marker" && ok "skill top: per-marker --step rule" || bad "skill top: per-marker --step rule missing"
 printf '%s' "$TOPBLOCK" | grep -qi "per step" && ok "skill top: per-step gate matching stated" || bad "skill top: per-step gate matching missing"
-grep -q -- "--tdd-begin" hooks/session-start-primer.sh && ok "primer: --tdd-begin" || bad "primer: --tdd-begin missing"
-grep -q -- "--step" hooks/session-start-primer.sh && ok "primer: --step" || bad "primer: --step missing"
+grep -q -- "--primer" hooks/session-start-primer.sh && ok "primer uses the shared workflow helper" || bad "primer: missing workflow helper"
 
 hdr "Vanilla mode — state-lib flag plumbing"
 # shellcheck disable=SC1091
@@ -569,8 +568,14 @@ parity() {
 }
 P1="$(parity hooks/plan-approved-delegate.sh "Skipping TDD: docs only" "Skipping TDD: user declined" "AskUserQuestion" "'no tdd', 'skip tdd'" "'use tdd', 'with tdd'" "Auto Mode" "skill='zensu:tdd'")"
 if [ "$P1" = "OK" ]; then ok "plan-approved heredocs: shared invariants present in BOTH branches"; else bad "plan-approved heredocs: shared invariants present in BOTH branches ($P1)"; fi
-P2="$(parity hooks/session-start-primer.sh "resolve-v3.js" "zensu-log.sh" "--tdd-begin" "\$zensu-tdd" "zensu-code-reviewer" "zensu-plm" "\$zensu-bootstrap" "\$zensu-help")"
-if [ "$P2" = "OK" ]; then ok "primer heredocs: shared invariants present in BOTH branches"; else bad "primer heredocs: shared invariants present in BOTH branches ($P2)"; fi
+for token in 'resolve-v3.js' 'zensu-log.sh' '--tdd-begin' '$zensu-tdd' 'zensu-code-reviewer' 'zensu-plm' '$zensu-bootstrap' '$zensu-help' 'request_user_input_async'; do
+  if [[ "$PRM_S" == *"$token"* && "$PRM_V" == *"$token"* ]]; then
+    ok "both emitted primers contain $token"
+  else
+    bad "missing primer invariant: $token"
+  fi
+done
+[[ "$PRM_S" == *"--step <id>"* ]] && ok "strict primer: --step" || bad "strict primer: --step missing"
 
 hdr "Vanilla mode — post-review fix directive (reference hook)"
 ZENSU_CONFIG="$CFG_VANILLA" log_for prvan --tdd-begin >/dev/null 2>&1

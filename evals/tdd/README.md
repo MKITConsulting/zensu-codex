@@ -19,9 +19,11 @@ fixture and asserting on the plugin's **post-run state**, not on model prose.
   model test uses a temporary writable project and an isolated session binding.
   It checks both the startup primer and the prompt reminder. Codex must answer
   an inventory question without asking about the workflow. On a mixed request
-  it must report the inventory and wait for an explicit choice before editing
-  the renderer. The test also checks an ambiguous reply, reuse of a saved
-  choice without conversation history, and an explicit switch.
+  it must report the inventory and emit a native question with two options.
+  Use a Codex model that exposes `request_user_input_async`. The client checks
+  the app server's `agentMessage.questions` and delays the answer. The renderer must stay
+  unchanged until an explicit choice, including after an ambiguous reply.
+  It also checks reuse without conversation history and an explicit switch.
 - Structure only (no API): `bash run.sh --self-check` — also runs in
   `tests/run-all.sh --self-check`.
 - Live (COSTS API credits, needs `codex` authed + `promptfoo`/`npx`):

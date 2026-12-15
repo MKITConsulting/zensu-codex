@@ -134,6 +134,17 @@ if [ "$STATE_STATUS" = "missing" ]; then
   deny_invalid_state "the session-state file is missing" "${REMEDY_HINT:-Send a message in this chat for the session recovery instructions.}"
 fi
 [ "$STATE_STATUS" = "invalid" ] && deny_invalid_state
+# An interactive form can be open before a TDD chain exists. Keep ordinary
+# document edits available and reject a mixed patch as a whole.
+if tdd_choice_pending "$SESSION_ID"; then
+  while IFS= read -r target; do
+    case "$target" in
+      *.[mM][dD]|*.[tT][xX][tT]|*.[rR][sS][tT]|*.[aA][dD][oO][cC]) continue ;;
+    esac
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Zensu workflow choice pending. Wait for the explicit user selection and record it before editing."}}'
+    exit 0
+  done <<< "$FILES"
+fi
 ACTIVE_STATE="$(tdd_session_active "$STATE_FILE")"
 [ "$ACTIVE_STATE" = "invalid" ] && deny_invalid_state
 if [ "$ACTIVE_STATE" != "true" ]; then

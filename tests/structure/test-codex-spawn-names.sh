@@ -166,7 +166,11 @@ check('zensu-help names the review-window deny and the refused shadowed spawn',
   doc('skills/zensu-help/SKILL.md').includes('the capability gate denies every tool call of every subagent, bound role or not')
   && doc('skills/zensu-help/SKILL.md').includes('the capability gate refuses such a spawn'));
 
-const primers = read(path.join(plugin, 'hooks', 'session-start-primer.sh')).split('\n').filter((line) => line.includes('"additionalContext"'));
+const primers = ['vanilla', 'strict'].map(mode => {
+  const helper = path.join(plugin, 'hooks/lib/workflow-choice-v1.js');
+  const output = require('node:child_process').execFileSync(process.execPath, [helper, '--primer', mode]);
+  return JSON.parse(output).hookSpecificOutput.additionalContext;
+});
 check('both session primers point at the spelled spawn call',
   primers.length === 2 && primers.every((line) => line.includes('$zensu-tdd Phase 6 step 10') && line.includes('never the hyphenated role name')));
 

@@ -38,8 +38,12 @@ Research and plan without a workflow question. If a request also calls for
 implementation, answer its research questions first. Immediately before the first
 edit to executable code, rendered styles or runtime configuration, ask the user
 whether to use `$zensu-tdd` or implement directly for this session, unless the
-user already chose. Ask in the final response and end the turn. Leave tools
-idle while waiting. Clarify an ambiguous reply in the same way.
+user already chose. Mark the decision pending with the session helper's
+`--await-choice` flag. Use the native form described in the primer with exactly
+two localized options, **Use the Zensu workflow** and **Implement directly**.
+If neither form tool works, ask in chat. Wait for an explicit selection or a
+clear typed choice before starting any implementation. Delivery, preselection,
+cancellation and elapsed time leave the decision open. Clarify ambiguous replies.
 
 Record the explicit choice using the session-bound helper in the plugin
 primer. Apply it to later tasks without asking again. An explicit switch

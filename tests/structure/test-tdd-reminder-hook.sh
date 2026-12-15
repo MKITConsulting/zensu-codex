@@ -212,18 +212,28 @@ for strict in false true; do
   for hook in "$HOOK" "$PLUGIN_DIR/hooks/session-start-primer.sh"; do
     if cwd_payload "go ahead" "s18" "$P18" \
       | env HOME="$P18/.test-home" ZENSU_CONFIG="$P18/config.json" bash "$hook" \
-      | node -e '
+      | STRICT="$strict" node -e '
           const { additionalContext: text } = JSON.parse(require("fs").readFileSync(0)).hookSpecificOutput;
+          const assert = require("node:assert/strict");
           const required = [/read-only research, inspection and planning without asking/i,
             /answer its research questions first/i,
             /only when your next action would be the first concrete edit to executable code, rendered styles or runtime configuration/i,
-            /final response and end the turn/i, /do not use an asynchronous question tool/i,
-            /no tool calls|or call any tools while waiting/i, /for this session/i, /ambiguous/i];
-          process.exit(required.every((rule) => rule.test(text)) ? 0 : 1);
+            /--await-choice/, /request_user_input_async/, /translate/i, /can switch later/i,
+            /wait for an explicit user selection/i, /accepted: true/, /preselection/, /cancellation/, /timeouts/,
+            /do not save a choice, run --tdd-begin, edit or delegate/i, /clock\.sleep/,
+            /only if neither form works/i, /for this session/i, /ambiguous/i];
+          for (const rule of required) assert.match(text, rule);
+          assert.doesNotMatch(text, /do not use an asynchronous question tool/i);
+          const form = JSON.parse(text.match(/\{"questions":\[.*?\}\]\}/)[0]);
+          assert.equal(form.questions.length, 1);
+          const [question] = form.questions;
+          assert.match(question.title, /for this session\?/i);
+          assert.equal(question.title.includes("strict RED→GREEN"), process.env.STRICT === "true");
+          assert.deepEqual(question.options, ["Use the Zensu workflow", "Implement directly"]);
         '; then
-      check "$(basename "$hook"), strict=$strict: finish research, then ask and wait at the first code edit" PASS
+      check "$(basename "$hook"), strict=$strict: finish research, show two choices and wait for an answer" PASS
     else
-      check "$(basename "$hook"), strict=$strict: finish research, then ask and wait at the first code edit" FAIL
+      check "$(basename "$hook"), strict=$strict: finish research, show two choices and wait for an answer" FAIL
     fi
   done
 done
