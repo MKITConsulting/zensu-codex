@@ -79,6 +79,15 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.11.11] - 2026-12-15
+
+### Fixed
+
+- **workflow**: Wait for a native two-option form before implementation (#125)
+- **evals**: Read refused or silent fork_turns spawns as unverified (#124)
+- **evals**: Read unparsed project trust as unknown and tighten the role checks (#123)
+
 ## [0.11.10] - 2026-12-03
 
 ### Fixed
