@@ -35,9 +35,9 @@ function fixture(t) {
       marker: path.join(project, '.zensu/state', 'workflow-choice-' + localEnv.ZENSU_SESSION_KEY + '.json'),
       choice: arg => execFileSync(process.execPath, [helper, arg], { env: localEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(),
       prompt: (prompt, extra) => hook('user-prompt-tdd-reminder.sh', 'UserPromptSubmit', { prompt, ...extra })?.hookSpecificOutput.additionalContext,
-      log: (...args) => execFileSync('bash', [path.join(hooks, 'lib/zensu-log.sh'), ...args], { env: localEnv }),
-      edit: () => hook('pre-edit-tdd-reminder.sh', 'PreToolUse', {
-        tool_name: 'apply_patch', tool_input: '*** Begin Patch\n*** Add File: index.js\n+export {};\n*** End Patch',
+      log: (...args) => execFileSync('bash', [path.join(hooks, 'lib/zensu-log.sh'), ...args], { env: localEnv, stdio: 'pipe' }),
+      edit: (files = ['index.js']) => hook('pre-edit-tdd-reminder.sh', 'PreToolUse', {
+        tool_name: 'apply_patch', tool_input: '*** Begin Patch\n' + files.map(file => `*** Add File: ${file}\n+example\n`).join('') + '*** End Patch',
       })?.hookSpecificOutput.permissionDecision,
       state: () => core.readWorkflowState({ projectRoot: project, sessionId: id }),
     };
@@ -75,6 +75,67 @@ test('ask once, persist either answer, switch in place, keep different chats ind
   assert.equal(first.prompt('Read this file.', { agent_id: 'child' }), undefined);
   assert.equal(first.prompt('Read this file.', { cwd: f.root }), undefined);
   assert.equal(first.prompt('zensu reanchor'), undefined);
+});
+
+test('only an explicit answer releases the pending form in this session', t => {
+  const f = fixture(t);
+  const s = f.session('form');
+  const other = f.session('independent');
+  assert.equal(s.choice('--status'), 'unset');
+  assert.equal(s.edit(), undefined, 'an ordinary inactive baseline stays unchanged');
+  assert.equal(s.choice('--await-choice'), 'pending');
+  assert.equal(s.choice('--await-choice'), 'pending');
+  assert.equal(other.edit(), undefined);
+  assert.equal(other.choice('--status'), 'unset');
+  assert.equal(s.edit(['README.md']), undefined);
+  assert.equal(s.edit(['NOTES.TXT']), undefined);
+  assert.equal(s.edit(['README.md', 'app.css']), 'deny');
+  assert.equal(s.edit(['runtime.json']), 'deny');
+  for (const source of ['compact', 'resume']) {
+    s.start(source);
+    assert.match(s.prompt('Go ahead.'), /Workflow choice pending/);
+    assert.equal(s.choice('--status'), 'pending');
+    assert.equal(s.edit(), 'deny');
+    assert.throws(() => s.log('--tdd-begin'), /workflow choice pending/i);
+    assert.equal(s.state().active, false);
+  }
+  assert.equal(s.choice('--direct'), 'direct');
+  assert.equal(s.choice('--await-choice'), 'direct', 'do not overwrite an existing answer');
+  assert.doesNotMatch(s.prompt('Next edit.'), /request_user_input_async|--await-choice/);
+  assert.equal(s.edit(), undefined);
+  assert.equal(s.state().active, false);
+
+  assert.equal(other.choice('--await-choice'), 'pending');
+  assert.equal(other.choice('--workflow'), 'workflow');
+  assert.equal(other.choice('--await-choice'), 'workflow');
+  assert.doesNotMatch(other.prompt('Next edit.'), /request_user_input_async|--await-choice/);
+  other.log('--tdd-begin');
+  assert.equal(other.state().active, true);
+  assert.equal(other.edit(), 'deny', 'the chosen strict workflow still enforces the phase gate');
+});
+
+test('a worktree move preserves an unanswered form and a subsequent answer', t => {
+  const { copyChoice } = require(path.join(hooks, 'lib/workflow-choice-v1.js'));
+  const from = fixture(t);
+  const to = fixture(t);
+  const first = from.session('move');
+  const second = to.session('move');
+  first.choice('--await-choice');
+  copyChoice(from.project, to.project, 'move');
+  assert.equal(second.choice('--status'), 'pending');
+  assert.equal(second.edit(), 'deny');
+  second.choice('--direct');
+  copyChoice(to.project, from.project, 'move');
+  assert.equal(first.choice('--status'), 'direct');
+  assert.equal(first.edit(), undefined);
+});
+
+test('an active workflow without a saved preference cannot be put back into waiting', t => {
+  const s = fixture(t).session('unattended');
+  s.log('--tdd-begin');
+  assert.throws(() => s.choice('--await-choice'), /already running/);
+  assert.equal(s.choice('--status'), 'unset');
+  assert.match(s.prompt('Continue.'), /already running/);
 });
 
 test('a change during a strict chain preserves its gates until completion', t => {

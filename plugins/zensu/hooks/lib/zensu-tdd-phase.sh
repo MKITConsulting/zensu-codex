@@ -73,6 +73,10 @@ _tdd_begin_critical() {
     ' 2>/dev/null
 }
 
+tdd_choice_pending() {
+  [ "$(ZENSU_SESSION_KEY="$1" node "$CLAUDE_PLUGIN_ROOT/hooks/lib/workflow-choice-v1.js" --status 2>/dev/null)" = pending ]
+}
+
 tdd_begin_session() {
   local supplied_session="${1:-}" vanilla="${2:-}" session_id state_file
   case "$vanilla" in true|false) ;; *) return 1 ;; esac
@@ -81,6 +85,10 @@ tdd_begin_session() {
   state_file="$(tdd_state_file "$session_id")" || return 1
   [ -f "$state_file" ] && [ ! -L "$state_file" ] || return 1
   command -v node >/dev/null 2>&1 || return 1
+  if tdd_choice_pending "$session_id"; then
+    echo "Zensu workflow choice pending. Wait for the user's explicit selection before starting." >&2
+    return 1
+  fi
   _tdd_begin_critical "$state_file" "$session_id" "$vanilla"
 }
 

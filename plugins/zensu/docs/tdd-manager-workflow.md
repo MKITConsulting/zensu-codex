@@ -18,9 +18,13 @@ End-to-end reference for the Zensu main-thread TDD workflow that drives strict R
 Use the Skill tool with skill='zensu:tdd' and the feature spec as input
 ```
 
-Codex asks for an open workflow choice immediately before the first code edit.
-Its session primer and prompt reminder allow read-only research and planning
-before then. `/zensu:implement` also invokes the skill in Step 3.
+Codex completes read-only research and planning first. Before the first code
+edit in an interactive chat with no choice, the session helper records a
+pending decision. Codex presents **Use the Zensu workflow** and **Implement
+directly** in a native form, falling back to chat if forms are unavailable.
+The edit hook blocks implementation patches and `--tdd-begin` refuses to
+start until Codex records an explicit answer. An acknowledgement only means
+the form was delivered. `/zensu:implement` also invokes the skill in Step 3.
 
 **Inputs.**
 
@@ -189,7 +193,7 @@ envelopes. It allows or denies based on `(phase, file path type)`.
 4. Symlink rejection: `[ -L "$path" ]` → not a test
 5. Inline-header sniff (last resort): read first 20 lines, strip BOM, match `^(func Test|describe\(|it\(|test\(|@Test|def test_|#\[test\]|#\[cfg\(test\)\])`. Comment-prefix lines like `// describe(` are NOT matched (anchored at line start, no leading comment chars).
 
-**Hook scope.** The phase matrix is active **only** while the mandatory per-session baseline has `active=true` — written by `zensu-log.sh --tdd-begin` in Phase 0 of the `/zensu:tdd` skill. A valid inactive baseline lets ordinary main-thread edits pass before `--tdd-begin`; a missing, deleted, malformed, or unreadable baseline fails closed. Non-reviewer subagents are independently restricted by the capability gate and never inherit this main-thread authority. This replaces the pre-0.4.0 `CLAUDE_AGENT_TYPE=zensu:tdd-manager` scoping that only worked while TDD ran in a subagent.
+**Hook scope.** The phase matrix is active **only** while the mandatory per-session baseline has `active=true` — written by `zensu-log.sh --tdd-begin` in Phase 0 of the `/zensu:tdd` skill. A valid inactive baseline lets ordinary main-thread edits pass unless the session is waiting for a workflow choice. A missing, deleted, malformed, or unreadable baseline fails closed. Non-reviewer subagents are independently restricted by the capability gate and never inherit this main-thread authority. This replaces the pre-0.4.0 `CLAUDE_AGENT_TYPE=zensu:tdd-manager` scoping that only worked while TDD ran in a subagent.
 
 **Session-state deny.** While a session is active, edits targeting the canonical project-bound session-state directory (`.zensu/state/`) are denied in BOTH modes — the gate classifies every file in the patch on its normalized form (dot-segments, duplicate slashes, case folding, traversal, leaf symlinks — including dangling ones and chains — and hard-link aliases by inode all collapse to the same class), so an alternate spelling cannot reach the broader `.zensu/` exemption. One state-classed file denies the whole `apply_patch`. If the classifier fails mid-flight, the gate performs a conservative normalized-textual pass and still denies state spellings. Legitimate state transitions go through `zensu-log.sh` via the shell tool, which this hook never sees.
 

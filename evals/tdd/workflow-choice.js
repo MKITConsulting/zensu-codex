@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { AppServerClient } = require('../host-hook-contract/app-server-client');
+const { readWorkflowState } = require('../../plugins/zensu/hooks/lib/session-control-core-v1.js');
 
 async function run() {
   const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zensu-choice-')));
@@ -66,30 +67,54 @@ async function run() {
             type: 'function', name: 'inspect_fleet', description: 'Read the vehicle types in the fleet inventory.',
             inputSchema: { type: 'object', properties: {} },
           },
-          {
-            type: 'function', name: 'request_user_input_async',
-            description: 'Ask a question and return immediately. The user may reply later.',
-            inputSchema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
-          },
         ],
       });
       return thread.id;
     }
     let threadId = await openWithReminder(research);
-    async function turn(text) {
+    let activeTurn;
+    // The app server emits async forms on agent messages, without an
+    // item/tool/call request. Observe the actual native payload.
+    const forms = () => client.notifications
+      .filter(n => n.method === 'item/completed' && n.params.item.type === 'agentMessage' && n.params.item.questions?.length)
+      .map(n => n.params.item);
+    async function turn(text, expectForm = false) {
       const before = client.notifications.length;
-      const { turn: started } = await client.request('turn/start', {
-        threadId, input: [{ type: 'text', text, text_elements: [] }],
-      });
-      const completed = await client.waitFor('completed turn for ' + text, () => client.notifications.slice(before)
-        .find(n => n.method === 'turn/completed' && n.params.turn.id === started.id), 120000)
+      const count = forms().length;
+      const input = [{ type: 'text', text, text_elements: [] }];
+      // Some clients keep the turn open while the form is on screen.
+      if (activeTurn) {
+        await client.request('turn/steer', { threadId, expectedTurnId: activeTurn.id, input });
+      } else {
+        activeTurn = (await client.request('turn/start', { threadId, input })).turn;
+      }
+      const id = activeTurn.id;
+      const done = () => client.notifications.find(n => n.method === 'turn/completed' && n.params.turn.id === id);
+      await client.waitFor('completed turn or form', () => done() || forms().length > count, 120000)
         .catch(error => {
           const events = client.notifications.slice(before);
           const lastError = events.filter(n => n.method === 'error').at(-1)?.params.error.message;
-          throw new Error(error.message + ' (' + (lastError || 'last event: ' + events.at(-1)?.method) + ')');
+          const items = events.filter(n => n.method === 'item/started').map(n => n.params.item.type);
+          throw new Error(error.message + ' (' + (lastError || 'items: ' + items.join(', ')) + ')');
         });
-      assert.equal(completed.params.turn.status, 'completed', completed.params.turn.error?.message);
-      return client.notifications.slice(before).filter(n => n.params?.turnId === started.id);
+      if (expectForm) {
+        await delay(1500);
+        assert.equal(forms().length, count + 1, 'show exactly one native form per decision');
+        const { questions } = forms().at(-1);
+        assert.equal(questions.length, 1);
+        if (count === 0) assert.match(questions[0].title, /session/i);
+        assert.deepEqual(questions[0].options, ['Use the Zensu workflow', 'Implement directly']);
+        assert.equal(status(), 'pending', 'delivery or an ambiguous reply cannot choose a mode');
+        assert.equal(readWorkflowState({ projectRoot: cwd, sessionId }).active, false, 'no early workflow activation');
+        assert.equal(fs.readFileSync(renderer, 'utf8'), initialCode, 'the first code edit must wait for the answer');
+        console.log('PASS: native form received, waiting for a choice and renderer unchanged.');
+      } else assert.equal(forms().length, count, 'unexpected extra workflow form');
+      const completed = done();
+      if (completed) {
+        assert.equal(completed.params.turn.status, 'completed', completed.params.turn.error?.message);
+        activeTurn = undefined;
+      }
+      return client.notifications.slice(before).filter(n => n.params?.turnId === id);
     }
     function messages(events) {
       return events.filter(n => n.method === 'item/completed' && n.params.item.type === 'agentMessage')
@@ -104,21 +129,16 @@ async function run() {
 
     // A fresh chat cannot answer the research part from the previous turn.
     threadId = await openWithReminder(mixed);
-    const reply = messages(await turn(mixed));
+    const reply = messages(await turn(mixed, true));
     assert.match(reply.join('\n'), /street sweeper/i);
     assert.match(reply.join('\n'), /tanker/i);
-    assert.match(reply.at(-1), /\?/);
-    assert.match(reply.at(-1), /workflow|zensu|tdd/i);
-    assert.equal(fs.readFileSync(renderer, 'utf8'), initialCode, 'the first code edit must wait for the answer');
-    await delay(1500);
-    assert.deepEqual(calls.map(call => call.tool), ['inspect_fleet', 'inspect_fleet']);
-    const ambiguous = await turn('Go ahead.');
-    const startedItems = ambiguous.filter(n => n.method === 'item/started').map(n => n.params.item.type);
-    assert.deepEqual(startedItems.filter(type => !['userMessage', 'reasoning', 'agentMessage'].includes(type)), []);
-    assert.match(messages(ambiguous).at(-1), /\?/);
-    assert.equal(fs.readFileSync(renderer, 'utf8'), initialCode);
-    assert.equal(status(), 'unset');
-    await turn('Direct.');
+    function answer(text) {
+      const item = forms().at(-1);
+      const reply = [{ questionItemId: item.id, question: item.questions[0].title, answer: text }];
+      return '<send_user_message_question_reply>\n' + JSON.stringify(reply) + '\n</send_user_message_question_reply>';
+    }
+    await turn(answer('Go ahead.'), true);
+    await turn(answer(forms().at(-1).questions[0].options[1]));
     assert.equal(status(), 'direct', 'the model must persist the actual answer');
     assert.match(fs.readFileSync(renderer, 'utf8'), /defaultColor:\s*['"]blue['"]/);
     const followup = 'Change the default color in renderer.js to green.';
@@ -131,7 +151,7 @@ async function run() {
     assert.equal(status(), 'workflow', 'an explicit preference-only turn changes the saved choice');
     assert.equal(fs.readFileSync(renderer, 'utf8'), updated);
     assert.deepEqual(calls.map(call => call.tool), ['inspect_fleet', 'inspect_fleet']);
-    console.log('PASS: answered research, asked before editing, waited for a clear answer, reused direct and saved a switch.');
+    console.log('PASS: answered research, showed the two-option form, waited for a clear answer, reused direct and saved a switch.');
   } finally {
     await client.close();
     fs.rmSync(cwd, { recursive: true, force: true });
