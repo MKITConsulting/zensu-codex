@@ -80,6 +80,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.11.12] - 2026-12-17
+
+### Fixed
+
+- **session-control**: Restore missing workflow state automatically from a validated backup (#127)
+
 ## [0.11.11] - 2026-12-15
 
 ### Fixed
