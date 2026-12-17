@@ -1181,7 +1181,7 @@ cp "$(adopt_record "$SID_ADOPT_STATE_MISSING")" "$TMP/adopt-state-missing-before
 cp "$(adopt_record "$SID_ADOPT_STATE_BAD")" "$TMP/adopt-state-bad-before.json"
 ADOPT_STATE_MISSING_OUT="$(adopt_gate "$SID_ADOPT_STATE_MISSING" "$ADOPT_NEW_NATIVE" "$ADOPT_PROJECT")"
 ADOPT_STATE_BAD_OUT="$(adopt_gate "$SID_ADOPT_STATE_BAD" "$ADOPT_NEW_NATIVE" "$ADOPT_PROJECT")"
-if printf '%s' "$ADOPT_STATE_MISSING_OUT" | grep -qF 'zensu recover-session --restore' \
+if printf '%s' "$ADOPT_STATE_MISSING_OUT" | grep -qF 'restores it automatically' \
   && printf '%s' "$ADOPT_STATE_BAD_OUT" | grep -qF 're-bind refused: its workflow state is unreadable or unsafe' \
   && cmp -s "$(adopt_record "$SID_ADOPT_STATE_MISSING")" "$TMP/adopt-state-missing-before.json" \
   && cmp -s "$(adopt_record "$SID_ADOPT_STATE_BAD")" "$TMP/adopt-state-bad-before.json"; then
@@ -1750,7 +1750,7 @@ ra_start "$SID_RA_UNBASED" "$TMP/reanchor-unbased" "$RA_OLD_NATIVE"
 rm -rf "$(canonical_path "$TMP/reanchor-unbased")/.zensu"
 cp "$(ra_record "$SID_RA_UNBASED")" "$TMP/reanchor-unbased-before.json"
 RA_UNBASED_OUT="$(ra_prompt "$SID_RA_UNBASED" "$TMP/reanchor-unbased" 'continue' "$RA_NEW_NATIVE")"
-if printf '%s' "$RA_UNBASED_OUT" | grep -qF 'zensu recover-session --restore' \
+if printf '%s' "$RA_UNBASED_OUT" | grep -qF 'restores it automatically' \
   && [ ! -e "$TMP/reanchor-unbased/.zensu" ] \
   && cmp -s "$(ra_record "$SID_RA_UNBASED")" "$TMP/reanchor-unbased-before.json"; then
   check "a re-bind refused for a missing workflow state creates no workflow directory" PASS
@@ -1768,7 +1768,8 @@ has_recovery_hint() {
       message = out.reason || out.hookSpecificOutput?.permissionDecisionReason || "";
     }
     const path = JSON.stringify(require("node:path").normalize(process.argv[1]));
-    process.exit(message.includes(path) && message.includes("zensu recover-session --restore") ? 0 : 1);
+    process.exit(message.includes(path) && message.includes("restores it automatically")
+      && !message.includes("zensu recover-session --restore") && message.includes("zensu recover-session --start-fresh") ? 0 : 1);
   ' "$RECOVERY_FILE.backup"
 }
 if ! RA_HOOK_STDERR="$TMP/recovery-resume.err" ra_start "$SID_RA_UNBASED" "$RECOVERY_ROOT" "$RA_NEW_NATIVE" \
@@ -1783,9 +1784,9 @@ if payload Stop "$SID_RA_UNBASED" "$RECOVERY_ROOT" | ra_hook "$RA_NEW_NATIVE" st
   && payload PreToolUse "$SID_RA_UNBASED" "$RECOVERY_ROOT" \
     | node -e 'const p=JSON.parse(require("fs").readFileSync(0)); console.log(JSON.stringify({...p, tool_name:"Edit", tool_input:{file_path:"src/example.js"}}))' \
     | ra_hook "$RA_NEW_NATIVE" pre-edit-tdd-reminder.sh | has_recovery_hint; then
-  check "Stop and edit denials identify the exact staged backup and restore command" PASS
+  check "Stop and edit denials identify the exact backup path without demanding a restore command" PASS
 else
-  check "Stop and edit denials identify the exact staged backup and restore command" FAIL
+  check "Stop and edit denials identify the exact backup path without demanding a restore command" FAIL
 fi
 ra_prompt "$SID_RA_UNBASED" "$RA_OTHER" 'zensu recover-session --start-fresh' "$RA_NEW_NATIVE" >/dev/null
 ra_prompt "$SID_RA_UNBASED" "$RECOVERY_ROOT" 'please run zensu recover-session --start-fresh' "$RA_NEW_NATIVE" >/dev/null
@@ -1824,26 +1825,114 @@ printf '\n' >> "$TMP/recovery-original.json"
 cp "$RECOVERY_FILE" "$RESTORE_FILE.backup"
 cp "$(ra_record "$SID_RESTORE")" "$TMP/restore-binding-before-refusal.json"
 REJECT_FOREIGN="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'zensu recover-session --restore' "$RA_NEW_NATIVE")"
+AUTO_FOREIGN="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'continue' "$RA_NEW_NATIVE")"
+STOP_FOREIGN="$(payload Stop "$SID_RESTORE" "$RECOVERY_ROOT" | ra_hook "$RA_NEW_NATIVE" stop-chain-enforcer.sh)"
 if [ ! -e "$RESTORE_FILE" ] && printf '%s' "$REJECT_FOREIGN" | grep -qF 'workflow session hash mismatch' \
+  && printf '%s' "$AUTO_FOREIGN" | grep -qF 'workflow session hash mismatch' \
+  && printf '%s' "$STOP_FOREIGN" | grep -qF 'workflow session hash mismatch' \
   && cmp -s "$(ra_record "$SID_RESTORE")" "$TMP/restore-binding-before-refusal.json"; then
   check "a different session's backup is refused" PASS
 else
   check "a different session's backup is refused" FAIL
 fi
 cp "$TMP/recovery-original.json" "$RESTORE_FILE.backup"
+ra_prompt "$SID_RESTORE" "$RA_OTHER" 'continue' "$RA_NEW_NATIVE" >/dev/null
+payload UserPromptSubmit "$SID_RESTORE" "$RECOVERY_ROOT" worker default \
+  | ra_hook "$RA_NEW_NATIVE" user-prompt-session-control.sh >/dev/null
+payload SessionStart "$SID_RESTORE" "$RECOVERY_ROOT" worker default \
+  | ra_hook "$RA_NEW_NATIVE" session-start-session-control.sh >/dev/null
+payload PreToolUse "$SID_RESTORE" "$RECOVERY_ROOT" worker default \
+  | node -e 'const p=JSON.parse(require("fs").readFileSync(0)); console.log(JSON.stringify({...p,tool_name:"Read"}))' \
+  | ra_hook "$RA_NEW_NATIVE" pre-reviewer-capability-gate.sh >/dev/null
+if [ ! -e "$RESTORE_FILE" ] && cmp -s "$(ra_record "$SID_RESTORE")" "$TMP/restore-binding-before-refusal.json"; then
+  check "other projects and subagents cannot trigger automatic restoration" PASS
+else
+  check "other projects and subagents cannot trigger automatic restoration" FAIL
+fi
 REJECT_RESET="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'zensu recover-session --start-fresh' "$RA_NEW_NATIVE")"
-RESTORE_OUT="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'zensu recover-session --restore' "$RA_NEW_NATIVE")"
+RESTORE_OUT="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'continue' "$RA_NEW_NATIVE")"
 if printf '%s' "$REJECT_RESET" | grep -qF 'a staged backup exists' \
   && printf '%s' "$RESTORE_OUT" | grep -qF 'restored the validated backup' \
   && printf '%s' "$RESTORE_OUT" | grep -qF "ZENSU_SESSION_KEY=$(session_key "$SID_RESTORE")" \
   && cmp -s "$RESTORE_FILE" "$TMP/recovery-original.json" \
   && cmp -s "$RESTORE_FILE.backup" "$TMP/recovery-original.json" \
   && same_canonical_path "$(record_field "$(ra_record "$SID_RESTORE")" plugin_root)" "$RA_NEW_NATIVE"; then
-  check "backup recovery preserves the original active review, revision and backup" PASS
+  check "a normal prompt restores the original active review, revision and backup across an update" PASS
 else
-  check "backup recovery preserves the original active review, revision and backup" FAIL
+  check "a normal prompt restores the original active review, revision and backup across an update" FAIL
+fi
+rm "$RESTORE_FILE"
+RESUME_OUT="$(payload SessionStart "$SID_RESTORE" "$RECOVERY_ROOT" | ra_hook "$RA_NEW_NATIVE" session-start-session-control.sh)"
+if printf '%s' "$RESUME_OUT" | grep -qF 'restored the validated backup' \
+  && printf '%s' "$RESUME_OUT" | grep -qF "ZENSU_SESSION_KEY=$(session_key "$SID_RESTORE")" \
+  && cmp -s "$RESTORE_FILE" "$TMP/recovery-original.json" \
+  && [ -z "$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'continue' "$RA_NEW_NATIVE")" ]; then
+  check "resumed SessionStart restores once and supplies the main context" PASS
+else
+  check "resumed SessionStart restores once and supplies the main context" FAIL
+fi
+rm "$RESTORE_FILE"
+ra_gate "$SID_RESTORE" "$RECOVERY_ROOT" "$RA_NEW_NATIVE" >"$TMP/restore-first.out" &
+first_gate=$!
+ra_gate "$SID_RESTORE" "$RECOVERY_ROOT" "$RA_NEW_NATIVE" >"$TMP/restore-second.out" &
+second_gate=$!
+if wait "$first_gate" && wait "$second_gate" \
+  && [ ! -s "$TMP/restore-first.out" ] && [ ! -s "$TMP/restore-second.out" ] \
+  && cmp -s "$RESTORE_FILE" "$TMP/recovery-original.json"; then
+  check "two concurrent main-thread tool calls share one restore on the bound installation" PASS
+else
+  check "two concurrent main-thread tool calls share one restore on the bound installation" FAIL
+fi
+rm "$RESTORE_FILE"
+EDIT_RESTORED="$(payload PreToolUse "$SID_RESTORE" "$RECOVERY_ROOT" \
+  | node -e 'const p=JSON.parse(require("fs").readFileSync(0)); console.log(JSON.stringify({...p,tool_name:"Edit",tool_input:{file_path:"src/example.js"}}))' \
+  | ra_hook "$RA_NEW_NATIVE" pre-edit-tdd-reminder.sh)"
+if printf '%s' "$EDIT_RESTORED" | grep -qF 'Current phase: UNINITIALIZED' \
+  && cmp -s "$RESTORE_FILE" "$TMP/recovery-original.json"; then
+  check "the first edit enforces the restored strict phase immediately" PASS
+else
+  check "the first edit enforces the restored strict phase immediately" FAIL
+fi
+rm "$RESTORE_FILE"
+STOP_RESTORED="$(payload Stop "$SID_RESTORE" "$RECOVERY_ROOT" | ra_hook "$RA_NEW_NATIVE" stop-chain-enforcer.sh)"
+if printf '%s' "$STOP_RESTORED" | grep -qF 'zensu-code-reviewer chain has not completed' \
+  && [ -z "$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'continue' "$RA_NEW_NATIVE")" ] \
+  && node -e 'const s=require(process.argv[1]); process.exit(s.stopBlocks===1 && s.reviewRound===2 && s.active && !s.chainDone ? 0 : 1)' "$RESTORE_FILE" \
+  && cmp -s "$RESTORE_FILE.backup" "$TMP/recovery-original.json"; then
+  check "Stop enforces the restored review immediately and a later prompt keeps the advanced state" PASS
+else
+  check "Stop enforces the restored review immediately and a later prompt keeps the advanced state" FAIL
+fi
+rm "$RESTORE_FILE"
+if ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'zensu recover-session --restore' "$RA_NEW_NATIVE" | grep -qF 'restored the validated backup' \
+  && cmp -s "$RESTORE_FILE" "$TMP/recovery-original.json"; then
+  check "the explicit restore command remains available" PASS
+else
+  check "the explicit restore command remains available" FAIL
 fi
 if [ "$IS_WINDOWS" -eq 0 ]; then
+  # Finish a concurrent restore immediately after the reader sees two links.
+  if CORE_PATH="$CORE_NATIVE" PROJECT="$(canonical_path "$RECOVERY_ROOT")" SID="$SID_RESTORE" node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const core = require(process.env.CORE_PATH);
+    const state = { projectRoot: process.env.PROJECT, sessionId: process.env.SID };
+    const { file } = core.inspectWorkflowState(state);
+    const candidate = path.join(path.dirname(file), `.${path.basename(file)}.recover-restore.123.1234567890abcdef.candidate`);
+    fs.linkSync(file, candidate);
+    const lstat = fs.lstatSync;
+    fs.lstatSync = (name, ...args) => {
+      const stat = lstat(name, ...args);
+      if (name === file && stat.nlink === 2) fs.unlinkSync(candidate);
+      return stat;
+    };
+    const result = core.inspectWorkflowState({ ...state, inspectRecovery: true });
+    process.exit(result.state === "present" && !fs.existsSync(candidate) ? 0 : 1);
+  ' && cmp -s "$RESTORE_FILE" "$TMP/recovery-original.json"; then
+    check "a reader revalidates a restore that finished during candidate discovery" PASS
+  else
+    check "a reader revalidates a restore that finished during candidate discovery" FAIL
+  fi
   # Exit the real hook immediately after it publishes the workflow inode.
   cat > "$TMP/interrupt-recovery.cjs" <<'NODE'
 const fs = require('node:fs');
@@ -1871,8 +1960,14 @@ NODE
     expected_bytes="$TMP/published-$mode.json"
     cp "$interrupted_file" "$expected_bytes"
     guidance="$(ra_prompt "$interrupted_id" "$RECOVERY_ROOT" 'continue' "$RA_NEW_NATIVE")"
-    if [ "$interrupted_status" = 83 ] && printf '%s' "$guidance" | grep -qF "zensu recover-session --$mode" && [ -f "$candidate" ] \
-      && ra_prompt "$interrupted_id" "$RECOVERY_ROOT" "zensu recover-session --$mode" "$RA_NEW_NATIVE" | grep -qF 'ZENSU_SESSION_KEY=' \
+    if [ "$mode" = "start-fresh" ]; then
+      if printf '%s' "$guidance" | grep -qF 'zensu recover-session --start-fresh' && [ -f "$candidate" ]; then
+        guidance="$(ra_prompt "$interrupted_id" "$RECOVERY_ROOT" 'zensu recover-session --start-fresh' "$RA_NEW_NATIVE")"
+      else
+        guidance=''
+      fi
+    fi
+    if [ "$interrupted_status" = 83 ] && printf '%s' "$guidance" | grep -qF 'ZENSU_SESSION_KEY=' \
       && [ ! -e "$candidate" ] && cmp -s "$interrupted_file" "$expected_bytes"; then
       check "retry finishes an interrupted $mode publication with the exact expected bytes" PASS
     else
@@ -1900,19 +1995,25 @@ NODE
   fi
   rm "$RESTORE_FILE" "$RESTORE_FILE.backup"
   ln -s "$TMP/recovery-original.json" "$RESTORE_FILE.backup"
+  AUTO_LINK="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'continue' "$RA_NEW_NATIVE")"
   REJECT_LINK="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'zensu recover-session --restore' "$RA_NEW_NATIVE")"
-  if [ ! -e "$RESTORE_FILE" ] && printf '%s' "$REJECT_LINK" | grep -qF 'workflow backup is unsafe'; then
+  if [ ! -e "$RESTORE_FILE" ] && printf '%s' "$REJECT_LINK" | grep -qF 'workflow backup is unsafe' \
+    && printf '%s' "$AUTO_LINK" | grep -qF 'workflow backup is unsafe'; then
     check "a linked staged backup is refused on a currently bound installation" PASS
   else
     check "a linked staged backup is refused on a currently bound installation" FAIL
   fi
+  rm "$RESTORE_FILE.backup"
+  cp "$TMP/recovery-original.json" "$RESTORE_FILE.backup"
 fi
 printf 'invalid-state' > "$RESTORE_FILE"
+AUTO_CORRUPT="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'continue' "$RA_NEW_NATIVE")"
 REJECT_CORRUPT="$(ra_prompt "$SID_RESTORE" "$RECOVERY_ROOT" 'zensu recover-session --start-fresh' "$RA_NEW_NATIVE")"
-if [ "$(cat "$RESTORE_FILE")" = 'invalid-state' ] && printf '%s' "$REJECT_CORRUPT" | grep -qF 'unreadable or unsafe'; then
-  check "explicit recovery preserves a present but invalid state document" PASS
+if [ "$(cat "$RESTORE_FILE")" = 'invalid-state' ] && printf '%s' "$REJECT_CORRUPT" | grep -qF 'unreadable or unsafe' \
+  && printf '%s' "$AUTO_CORRUPT" | grep -qF 'unreadable or unsafe'; then
+  check "automatic and explicit recovery preserve a present but invalid state document" PASS
 else
-  check "explicit recovery preserves a present but invalid state document" FAIL
+  check "automatic and explicit recovery preserve a present but invalid state document" FAIL
 fi
 
 CORE_PATH="$CORE_NATIVE" PROJECT="$(canonical_path "$RA_REPO")" SID="$SID_RA_STOP" node -e '

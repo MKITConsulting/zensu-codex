@@ -185,11 +185,22 @@ function revalidateSessionContext(payload) {
   const home = canonicalDirectory(process.env.HOME, 'HOME');
   const controlRoot = path.join(home, '.zensu', 'session-control', 'codex', 'v3');
   const recordsDir = path.join(controlRoot, 'records');
-  const context = servedOrAdoptedContext({ home, recordsDir, pluginRoot, payload });
+  let context = servedOrAdoptedContext({ home, recordsDir, pluginRoot, payload });
   if (context.plugin_data !== fs.realpathSync.native(controlRoot)) throw new Error('context control root mismatch');
   const projectRoot = canonicalDirectory(payload.cwd, 'PreToolUse cwd');
   if (context.project_root !== projectRoot) throw directive.projectMismatch('tool project does not match immutable context');
-  const state = core.readWorkflowState({ projectRoot: context.project_root, sessionId: payload.session_id });
+  const workflow = { projectRoot, sessionId: payload.session_id };
+  let state;
+  try {
+    state = core.readWorkflowState({ ...workflow, inspectRecovery: principals.classifyPreToolPayload(payload) === principals.PRINCIPALS.MAIN });
+  } catch (error) {
+    if (!error.restoreAvailable) throw error;
+    // The installation can still be current when the document disappears mid-turn.
+    const verdict = adoption.adoptForHook({ home, sessionId: payload.session_id, cwd: projectRoot, executingPluginRoot: pluginRoot });
+    if (!verdict.context || verdict.context.project_root !== projectRoot) throw error;
+    context = verdict.context;
+    state = core.readWorkflowState(workflow);
+  }
   return {
     context,
     projectRoot,
@@ -338,6 +349,7 @@ function main() {
   try {
     trusted = revalidateSessionContext(payload);
   } catch (error) {
+    if (error.restoreHint) return deny(error.restoreHint);
     if (error.missingWorkflowFile && principals.classifyPreToolPayload(payload) === principals.PRINCIPALS.MAIN) {
       return deny(`immutable context revalidation failed: ${error.message}. ${adoption.recoveryHint(error.missingWorkflowFile)}`);
     }

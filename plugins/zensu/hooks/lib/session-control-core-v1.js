@@ -1587,11 +1587,30 @@ function inspectWorkflowFile(options, resolvePaths, read) {
 }
 
 function inspectWorkflowState(options) {
-  return inspectWorkflowFile(
+  const inspect = () => inspectWorkflowFile(
     options,
     () => workflowStatePaths(options.projectRoot, options.sessionId),
     (file) => ({ document: validateWorkflowState(readJson(file), options.sessionId) }),
   );
+  const workflow = inspect();
+  // Discovery is read-only. Only the recovery writer, under both locks, can
+  // validate the original and publish it or finish a matching publication.
+  if (!options.inspectRecovery || workflow.state === 'present') return workflow;
+  if (workflow.state === 'missing') {
+    const backup = inspectWorkflowPath([`${workflow.file}.backup`, 'workflow backup', false]);
+    if (backup?.state !== 'missing') workflow.recoveryMode = 'restore';
+    return workflow;
+  }
+  try {
+    const pending = pendingRecoveryCandidate(options);
+    // Another hook can unlink its candidate between the two-link observation
+    // and discovery. Revalidate once before refusing the completed restore.
+    if (!pending) return inspect();
+    workflow.recoveryMode = pending.mode;
+  } catch {
+    // Preserve the original refusal when the candidate cannot be inspected.
+  }
+  return workflow;
 }
 
 function inspectSessionFile(options) {
@@ -1613,6 +1632,7 @@ function writeSessionFile(options) {
 
 function readWorkflowState(options) {
   const workflow = inspectWorkflowState(options);
+  if (workflow.recoveryMode === 'restore') workflow.error.restoreAvailable = true;
   if (workflow.state === 'missing') throw Object.assign(workflow.error, { missingWorkflowFile: workflow.file });
   if (workflow.state !== 'present') throw workflow.error;
   return workflow.document;

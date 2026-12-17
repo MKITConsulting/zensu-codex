@@ -122,11 +122,14 @@ fi
 # A valid inactive main-thread baseline may stop normally. A missing/deleted
 # mandatory baseline cannot prove that the session or chain is inactive.
 STATE_STATUS="$(tdd_state_status "$STATE_FILE")"
-if [ "$STATE_STATUS" = "missing" ]; then
+if [ "$STATE_STATUS" != "valid" ]; then
   REMEDY_HINT="$(printf '%s' "$INPUT" | node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/codex-session-adopt-v1.js" --quiet 2>/dev/null)"
+  STATE_STATUS="$(tdd_state_status "$STATE_FILE")"
+fi
+if [ "$STATE_STATUS" = "missing" ]; then
   stop_on_invalid_state "the session-state file is missing" "${REMEDY_HINT:-Send a message in this chat for the session recovery instructions.}"
 fi
-[ "$STATE_STATUS" = "invalid" ] && stop_on_invalid_state
+[ "$STATE_STATUS" = "invalid" ] && stop_on_invalid_state "" "$REMEDY_HINT"
 ACTIVE_STATE="$(tdd_session_active "$STATE_FILE")"
 [ "$ACTIVE_STATE" = "invalid" ] && stop_on_invalid_state
 [ "$ACTIVE_STATE" = "true" ] || allow_stop
