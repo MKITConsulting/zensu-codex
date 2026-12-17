@@ -91,9 +91,7 @@ STATE_FILE=$(tdd_state_file "$SESSION_ID") || STATE_FILE="(unresolved Session Co
 
 # An existing state file that cannot be parsed as an object is not an inactive
 # session. Treating corruption as `active=false` would silently disable both
-# the TDD gate and its chain guarantees. Missing state remains the only
-# pass-through case; invalid/unreadable state blocks until a fresh session is
-# started (or the explicit ZENSU_TDD_GATE=off escape is deliberately used).
+# the TDD gate and its chain guarantees. Only a validated workflow can pass.
 deny_invalid_state() {
   PAYLOAD_STATE_FILE="$STATE_FILE" PAYLOAD_CAUSE="${1:-the session-state file is not a valid workflow document}" PAYLOAD_HINT="${2:-}" node -e '
     const file = process.env.PAYLOAD_STATE_FILE || "(unknown)";
@@ -127,13 +125,16 @@ fi
 
 # Activation: SessionStart must have created the mandatory baseline for THIS
 # session. The phase matrix enforces only while `active=true`; a valid inactive
-# baseline passes through, while a missing/deleted baseline fails closed.
+# baseline passes through. Recheck after a possible restore before deciding.
 STATE_STATUS="$(tdd_state_status "$STATE_FILE")"
-if [ "$STATE_STATUS" = "missing" ]; then
+if [ "$STATE_STATUS" != "valid" ]; then
   REMEDY_HINT="$(printf '%s' "$PAYLOAD" | node "$CLAUDE_PLUGIN_ROOT/hooks/lib/codex-session-adopt-v1.js" --quiet 2>/dev/null)"
+  STATE_STATUS="$(tdd_state_status "$STATE_FILE")"
+fi
+if [ "$STATE_STATUS" = "missing" ]; then
   deny_invalid_state "the session-state file is missing" "${REMEDY_HINT:-Send a message in this chat for the session recovery instructions.}"
 fi
-[ "$STATE_STATUS" = "invalid" ] && deny_invalid_state
+[ "$STATE_STATUS" = "invalid" ] && deny_invalid_state "" "$REMEDY_HINT"
 # An interactive form can be open before a TDD chain exists. Keep ordinary
 # document edits available and reject a mixed patch as a whole.
 if tdd_choice_pending "$SESSION_ID"; then

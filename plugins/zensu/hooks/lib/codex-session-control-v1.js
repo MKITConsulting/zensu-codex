@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const core = require('./session-control-core-v1.js');
 const principals = require('./codex-principal-v1.js');
-const { recoveryHint, renderMainContext } = require('./codex-session-adopt-v1.js');
+const { adoptableRecord, adoptionNotice, recoveryHint, renderMainContext } = require('./codex-session-adopt-v1.js');
 
 const MAX_PAYLOAD_BYTES = 1024 * 1024;
 
@@ -180,8 +180,11 @@ function main() {
   publishStableReader(controlRoot);
 
   let context;
+  let recovery;
   if (payload.hook_event_name === 'SessionStart') {
+    if (principals.classifyPreToolPayload(payload) !== principals.PRINCIPALS.MAIN) fail('SessionStart requires the main thread');
     const projectRoot = canonicalDirectory(payload.cwd, 'SessionStart cwd');
+    const state = { projectRoot, sessionId: payload.session_id };
     context = core.registerContext({
       recordsDir,
       host: 'codex',
@@ -191,10 +194,18 @@ function main() {
       pluginData: controlRoot,
       supersedeInstallation: true,
       prepareNew() {
-        core.initializeWorkflowState({ projectRoot, sessionId: payload.session_id });
+        core.initializeWorkflowState(state);
       },
       prepareExisting() {
-        const result = core.inspectWorkflowState({ projectRoot, sessionId: payload.session_id });
+        const result = core.inspectWorkflowState({ ...state, inspectRecovery: true });
+        if (result.recoveryMode === 'restore') {
+          // SessionStart already holds the record lock. Check the same installation
+          // rules as a prompt without recursively acquiring that lock.
+          const verdict = adoptableRecord({ home, sessionId: payload.session_id, cwd: projectRoot });
+          if (verdict.mode !== 'restore') fail(adoptionNotice(verdict) || 'session changed before recovery');
+          recovery = core.recoverWorkflowState({ ...state, mode: 'restore' });
+          return;
+        }
         if (result.state === 'missing') fail(recoveryHint(result.file));
         if (result.state !== 'present') throw result.error;
       },
@@ -216,6 +227,7 @@ function main() {
   let additionalContext;
   if (payload.hook_event_name === 'SessionStart') {
     additionalContext = renderMainContext(context, payload.session_id);
+    if (recovery) additionalContext += `\n${adoptionNotice({ recovery })}`;
   } else {
     const principal = principals.classifySubagent(payload.agent_type);
     if (principal === principals.PRINCIPALS.REVIEWER) additionalContext = core.renderReviewerContext(context);

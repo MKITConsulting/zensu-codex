@@ -163,9 +163,13 @@ inode-bound lock generations serialize concurrent processes, recover only dead
 stale owners, and reject malformed state instead of resetting its revision.
 `SessionStart` creates the mandatory revision-1 baseline atomically. Readers
 distinguish an absent state file (`missing`) from an existing malformed,
-non-object, or unreadable file (`invalid`), but both conditions fail closed at
-the edit and Stop gates. Mutations never create, repair, or rebase a missing
-baseline; start a fresh session to establish new trustworthy state.
+non-object, or unreadable file (`invalid`). On resume, a prompt, a tool call or
+Stop, the main thread automatically restores a missing document from the
+original staged at the same path with `.backup` appended. Session Control
+checks the binding and validates the backup under lock before publishing it.
+An interrupted restore can finish automatically. Only the matching user
+directive can finish an interrupted `--start-fresh`. Without a valid document,
+the gates remain closed subject to the Stop limit below.
 
 ---
 
@@ -193,7 +197,7 @@ envelopes. It allows or denies based on `(phase, file path type)`.
 4. Symlink rejection: `[ -L "$path" ]` → not a test
 5. Inline-header sniff (last resort): read first 20 lines, strip BOM, match `^(func Test|describe\(|it\(|test\(|@Test|def test_|#\[test\]|#\[cfg\(test\)\])`. Comment-prefix lines like `// describe(` are NOT matched (anchored at line start, no leading comment chars).
 
-**Hook scope.** The phase matrix is active **only** while the mandatory per-session baseline has `active=true` — written by `zensu-log.sh --tdd-begin` in Phase 0 of the `/zensu:tdd` skill. A valid inactive baseline lets ordinary main-thread edits pass unless the session is waiting for a workflow choice. A missing, deleted, malformed, or unreadable baseline fails closed. Non-reviewer subagents are independently restricted by the capability gate and never inherit this main-thread authority. This replaces the pre-0.4.0 `CLAUDE_AGENT_TYPE=zensu:tdd-manager` scoping that only worked while TDD ran in a subagent.
+**Hook scope.** The phase matrix is active **only** while the mandatory per-session baseline has `active=true` — written by `zensu-log.sh --tdd-begin` in Phase 0 of the `/zensu:tdd` skill. A valid inactive baseline lets ordinary main-thread edits pass unless the session is waiting for a workflow choice. The gate enforces a restored baseline immediately. A baseline that remains missing, malformed or unreadable blocks edits. Non-reviewer subagents are independently restricted by the capability gate and never inherit this main-thread authority. This replaces the pre-0.4.0 `CLAUDE_AGENT_TYPE=zensu:tdd-manager` scoping that only worked while TDD ran in a subagent.
 
 **Session-state deny.** While a session is active, edits targeting the canonical project-bound session-state directory (`.zensu/state/`) are denied in BOTH modes — the gate classifies every file in the patch on its normalized form (dot-segments, duplicate slashes, case folding, traversal, leaf symlinks — including dangling ones and chains — and hard-link aliases by inode all collapse to the same class), so an alternate spelling cannot reach the broader `.zensu/` exemption. One state-classed file denies the whole `apply_patch`. If the classifier fails mid-flight, the gate performs a conservative normalized-textual pass and still denies state spellings. Legitimate state transitions go through `zensu-log.sh` via the shell tool, which this hook never sees.
 

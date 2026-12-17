@@ -189,23 +189,18 @@ function adoptableRecord(options) {
   if (!installation.adoptable) return installation;
   const binding = { recordsDir, controlRoot, pluginRoot, projectRoot, expectedPluginRoot: record.plugin_root,
     recorded: installation.recorded, executing: installation.executing };
-  const state = core.inspectWorkflowState({ projectRoot, sessionId: options.sessionId });
-  if (state.state === 'missing') return refusal(REFUSALS.MISSING_STATE, { ...binding, file: state.file });
-  if (state.state !== 'present') {
-    try {
-      const pending = core.pendingRecoveryCandidate({ projectRoot, sessionId: options.sessionId });
-      if (pending) return refusal(REFUSALS.INTERRUPTED_RECOVERY, { ...binding, mode: pending.mode });
-    } catch {
-      // Failure to inspect an interrupted write leaves the original refusal in force.
-    }
-    return refusal(REFUSALS.WORKFLOW_STATE);
+  const state = core.inspectWorkflowState({ projectRoot, sessionId: options.sessionId, inspectRecovery: true });
+  if (state.state === 'missing' || state.recoveryMode) {
+    const reason = state.state === 'missing' ? REFUSALS.MISSING_STATE : REFUSALS.INTERRUPTED_RECOVERY;
+    return refusal(reason, { ...binding, file: state.file, mode: state.recoveryMode });
   }
+  if (state.state !== 'present') return refusal(REFUSALS.WORKFLOW_STATE);
   if (bound.served) return refusal(REFUSALS.ALREADY_SERVED, { context: bound.served });
   return { adoptable: true, adopted: false, ...binding };
 }
 
 function recoveryHint(file) {
-  return `Stage the original document from this chat's trusted backup at ${JSON.stringify(file + '.backup')}, then send \`zensu recover-session --restore\` as the entire message. If no usable backup exists, sending \`zensu recover-session --start-fresh\` confirms that the previous workflow and any open review history are lost.`;
+  return `Stage the original document from this chat's trusted backup at ${JSON.stringify(file + '.backup')}. Zensu restores it automatically on the next main-thread hook. If no usable backup exists, sending \`zensu recover-session --start-fresh\` as the entire message confirms that the previous workflow and any open review history are lost.`;
 }
 
 // Recovery may follow a failed resumed SessionStart. Supply the same validated
@@ -219,8 +214,10 @@ function renderMainContext(context, sessionId) {
   ].join(' ');
 }
 
-function adoptForHook(options, recoveryMode) {
+function adoptForHook(options, requestedMode) {
   const verdict = adoptableRecord(options);
+  // An interrupted start-fresh still requires the user's exact directive.
+  const recoveryMode = requestedMode || (verdict.mode === 'restore' ? 'restore' : null);
   const recovering = recoveryMode && (verdict.reason === REFUSALS.MISSING_STATE
     || (verdict.reason === REFUSALS.INTERRUPTED_RECOVERY && recoveryMode === verdict.mode));
   if (!verdict.adoptable && !recovering) return verdict;
@@ -236,8 +233,15 @@ function adoptForHook(options, recoveryMode) {
     supersedeInstallation: true,
     expectedPluginRoot: verdict.expectedPluginRoot,
     prepareExisting() {
-      if (recovering) recovery = core.recoverWorkflowState({ ...state, mode: recoveryMode });
-      else core.readWorkflowState(state);
+      if (!recovering) return core.readWorkflowState(state);
+      try {
+        recovery = core.recoverWorkflowState({ ...state, mode: recoveryMode });
+      } catch (error) {
+        if (recoveryMode === 'restore') {
+          error.restoreHint = `Zensu could not restore this chat's workflow (${error.message}). Check the original at ${JSON.stringify(verdict.file + '.backup')}. Zensu retries automatically.`;
+        }
+        throw error;
+      }
     },
   });
   const context = core.readContext({ recordsDir: verdict.recordsDir, sessionId: options.sessionId, expectedHost: 'codex' });
@@ -250,6 +254,9 @@ function refusalText(verdict) {
 }
 
 function adoptionNotice(verdict) {
+  if (verdict.reason === REFUSALS.INTERRUPTED_RECOVERY && verdict.mode === 'restore') {
+    return 'The previous restore was interrupted. Zensu will retry automatically with the original staged backup.';
+  }
   if (verdict.reason === REFUSALS.INTERRUPTED_RECOVERY) return `This chat’s previous workflow recovery was interrupted. Send \`zensu recover-session --${verdict.mode}\` again to finish it.`;
   if (verdict.recovery === 'restored') return 'Zensu restored the validated backup for this chat and bound it to the installed plugin. Its workflow and review state were preserved.';
   if (verdict.recovery === 'rebuilt') return 'Zensu bound this chat to the installed plugin and recorded BASELINE_REBUILT. The previous workflow history is lost. Any unfinished review must start again.';
@@ -291,7 +298,9 @@ function main(argv) {
     const verdict = adoptForHook({ home: process.env.HOME, sessionId: payload.session_id, cwd: payload.cwd });
     if (verdict.reason === REFUSALS.FOREIGN_PROJECT) process.stdout.write(REANCHOR_HINT);
     if (verdict.reason === REFUSALS.MISSING_STATE) process.stdout.write(recoveryHint(verdict.file));
+    if (verdict.reason === REFUSALS.INTERRUPTED_RECOVERY) process.stdout.write(adoptionNotice(verdict));
   } catch (error) {
+    if (error.restoreHint) process.stdout.write(error.restoreHint);
     process.stderr.write(`zensu session-control re-bind failed: ${error.message}\n`);
   }
 }

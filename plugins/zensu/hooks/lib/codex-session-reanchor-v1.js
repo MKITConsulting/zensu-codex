@@ -319,7 +319,7 @@ function movedNotice(options, anchoredRoot) {
 
 function promptNotice(options, recoveryMode) {
   const verdict = adoption.adoptForHook(options, recoveryMode);
-  if (recoveryMode && verdict.context && (verdict.adopted || verdict.reason === REFUSALS.ALREADY_SERVED)) {
+  if ((recoveryMode || verdict.recovery) && verdict.context && (verdict.adopted || verdict.reason === REFUSALS.ALREADY_SERVED)) {
     const notice = adoption.adoptionNotice(verdict) || 'This chat already has a valid workflow document.';
     return `${notice}\n${adoption.renderMainContext(verdict.context, options.sessionId)}`;
   }
@@ -384,7 +384,8 @@ function main(argv) {
     notice = request ? directiveNotice({ ...options, discardOpenWork: request.discardOpenWork }) : promptNotice(options, recovery);
   } catch (error) {
     process.stderr.write(`zensu session-control ${request ? 're-anchor' : 're-bind'} failed: ${error.message}\n`);
-    if (recovery) notice = `Session recovery could not complete: ${error.message}. Send another message to check the current state.`;
+    if (error.restoreHint) notice = error.restoreHint;
+    else if (recovery) notice = `Session recovery could not complete: ${error.message}. Send another message to check the current state.`;
     else if (request) notice = reanchorFailureNotice(options, error);
     else return;
   }

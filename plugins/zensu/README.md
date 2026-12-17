@@ -343,7 +343,7 @@ closed rather than exposing an opt-out flag.
 | `UserPromptSubmit` | `user-prompt-context-nudge.sh` | Suggests `/compact` when context occupancy crosses a threshold. |
 | `UserPromptSubmit` | `user-prompt-intent-router.sh` | On a product/planning keyword, nudges the main thread to run project-context triage and choose the appropriate `$zensu-*` skill. It stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). |
 | `UserPromptSubmit` | `user-prompt-tdd-reminder.sh` | Codex completes read-only research and answers research questions first. Before the first code edit it requests any missing session choice with a two-option form and waits for an explicit answer. The choice survives later tasks, compaction and resume in this chat. A new chat starts with no choice. Codex has no plan-approval event. The hook stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). |
-| `UserPromptSubmit` | `user-prompt-session-control.sh` | Re-binds an open chat after a plugin update. Codex fires no `SessionStart` for an open thread, so once the hooks are trusted again, the main thread's next prompt re-binds the record's installation fields to the executing copy. Like a resumed `SessionStart` it keeps every identity field, the project included; unlike it, it re-binds only to a copy of the same plugin next to the bound one and never to an older version, and it checks the workflow document before changing the binding. A missing document offers the backup-first recovery described in Troubleshooting. Unreadable or unsafe state stays blocked. It reports the result and gives the applicable recovery action on refusal. It also re-anchors a chat whose working directory moved, for example after the Codex desktop app attached a new worktree to it: every prompt from the moved directory says so, and only the user's own message `zensu reanchor` moves the record's project root there, as long as the sandbox keeps the model's shell from writing `~/.zensu/session-control`. It moves only into a registered, non-prunable worktree of the same repository (the same git common dir), at the same place in it as the old root in its own, and never into a worktree that contains the old root or another worktree. It changes the project root and nothing else, keeps the previous record beside the new one, starts a fresh workflow state in the new worktree when it has none and keeps a usable one, and refuses while the old root holds open work unless the user sends `zensu reanchor --discard-open-work`, which closes that work. When git is missing, does not answer within two seconds, or is too old for `rev-parse --path-format` or `worktree list -z`, it refuses with that reason and changes nothing; the same message retries the move once git answers. After a plugin update it re-binds the installation in the same step. Payloads with agent fields are ignored. |
+| `UserPromptSubmit` | `user-prompt-session-control.sh` | Re-binds an open chat after a plugin update. Codex fires no `SessionStart` for an open thread, so once the hooks are trusted again, the main thread's next prompt re-binds the record's installation fields to the executing copy. Like a resumed `SessionStart` it keeps every identity field, the project included; unlike it, it re-binds only to a copy of the same plugin next to the bound one and never to an older version, and it checks the workflow document before changing the binding. A missing document is restored automatically from a validated backup as described in Troubleshooting. Unreadable or unsafe state stays blocked. It reports the result and gives the applicable recovery action on refusal. It also re-anchors a chat whose working directory moved, for example after the Codex desktop app attached a new worktree to it: every prompt from the moved directory says so, and only the user's own message `zensu reanchor` moves the record's project root there, as long as the sandbox keeps the model's shell from writing `~/.zensu/session-control`. It moves only into a registered, non-prunable worktree of the same repository (the same git common dir), at the same place in it as the old root in its own, and never into a worktree that contains the old root or another worktree. It changes the project root and nothing else, keeps the previous record beside the new one, starts a fresh workflow state in the new worktree when it has none and keeps a usable one, and refuses while the old root holds open work unless the user sends `zensu reanchor --discard-open-work`, which closes that work. When git is missing, does not answer within two seconds, or is too old for `rev-parse --path-format` or `worktree list -z`, it refuses with that reason and changes nothing; the same message retries the move once git answers. After a plugin update it re-binds the installation in the same step. Payloads with agent fields are ignored. |
 | `UserPromptSubmit` | `user-prompt-zen-mode.sh` | While zen-mode is on for the session, injects the low-noise answer contract on every main-thread prompt, closed by a `ZENSU CHAIN ANCHOR` field. The anchor comes only from the session's workflow state, read through the Session Control record: `Zensu: ▶implement ·review ·self-review` while implementing, `Zensu: ✓implement ▶review ·self-review` during review (both without `·self-review` when `hooks.selfReview` is `false`), and `none` without an armed chain, once the review has converged or the chain is closed, and on any read fault. An off phrase (`zen off`, `zen-mode off`, `turn off zen`, `stop zen`, or `normal mode` as the whole prompt) records the choice and switches the mode off. Payloads with agent fields are ignored. It is appended as its own group, so it reads `untrusted` in `/hooks` until you trust it. |
 
 Two hooks have **no matching Codex event** and are kept as the canonical
@@ -458,7 +458,7 @@ means "enabled". Copy `config.example.json` to start.
 (disable the phase-gate), `ZENSU_TEST_WITNESS=off`, `ZENSU_CHAIN=off` (disable
 the Stop backstop), and `ZENSU_API_URL` (self-host the `zensu` CLI's backend).
 Without `ZENSU_CHAIN=off`, a Stop the backstop cannot judge — an unresolvable
-Session Control record, or a missing or invalid session-state file — is blocked
+Session Control record, or a session-state file that remains missing or invalid — is blocked
 at most three consecutive times per session and then released with a warning,
 while edits and the chain terminus stay blocked; a valid state resets the count.
 Model-issued helper commands deliberately do not use those overrides: the main
@@ -497,17 +497,20 @@ so inherited root variables cannot redirect them to another checkout.
   call or turn end re-binds the open chat to the updated plugin; if it does not,
   reopen the chat. If the hook reports a missing workflow document, follow the recovery instructions below.
 - **The workflow document disappeared after a worktree was recreated.** Open the
-  affected chat in its recorded directory. Send a message to see the exact backup
-  path for that chat. Copy the original session JSON from a trusted backup to the
-  indicated `.json.backup` file under `.zensu/state/` (create those directories
-  if missing). Send **`zensu recover-session --restore`** as the entire message.
-  Zensu validates the session identity and workflow schema, preserves the review
-  state and keeps the staged backup. If no usable original exists, sending
-  **`zensu recover-session --start-fresh`** explicitly accepts the loss of the
-  previous workflow and review history. The new history records `BASELINE_REBUILT`.
-  A staged backup takes priority. If the original is rejected, move the staged
-  copy aside for inspection before choosing `--start-fresh`. Existing invalid or unsafe state requires
-  inspection. A different project or an ineligible installation still prevents recovery.
+  affected chat in its recorded directory. Zensu automatically restores a
+  missing workflow document from the original staged beside it as
+  `.json.backup`. The next resume, ordinary message, main-thread tool call or
+  Stop retries the restore, including an interrupted one. No separate command
+  is required. Zensu checks the binding, session identity and workflow schema,
+  preserves the backup and immediately enforces the saved review state.
+  If the backup is absent, copy the original JSON from a trusted backup to
+  the exact path shown by the hook. Create `.zensu/state/` if needed. Zensu
+  does not create that backup. You can still send **`zensu recover-session --restore`**
+  on its own to retry. Existing unsafe or invalid state requires inspection.
+  If no usable original exists, move any rejected backup aside for inspection.
+  Only **`zensu recover-session --start-fresh`** as the entire message confirms
+  the loss of workflow and review history and records `BASELINE_REBUILT`.
+  A different project or an ineligible installation still prevents recovery.
 - **Every tool call is denied with `tool project does not match immutable
   context`, or Zensu says `This chat works in another directory than the
   project root Zensu Session Control is anchored to.`** — the chat now works
