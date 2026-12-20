@@ -1,19 +1,59 @@
 # Automatic work capture
 
+## Capture storage and sandbox permissions
+
+The CLI owns the repository's product binding in the common Git directory.
+The plugin never copies or rewrites that binding. It resolves the physical
+worktree root and its own Git directory from the supplied workspace, including
+when invoked from a subdirectory. A session normally uses
+`<git-dir>/zensu-ai-work-v1/<capture-key>.json`.
+
+When the sandbox denies directory or lock creation for a new session, the
+plugin can instead use
+`<worktree>/.zensu/ai-work-v1/<git-dir-hash>/<capture-key>.json`.
+The hash identifies the canonical worktree Git directory. The private directory
+has its own `.gitignore` so regular Git staging and status exclude capture files.
+The plugin refuses tracked storage and symbolic links in that directory chain.
+Never force-add or clean away these files. The worktree holds the only copy of
+local capture state. Finish or recover pending reports before removing it.
+
+Every action checks both locations, including when the Stop hook has more
+permissions than the helper. An existing receipt, pause or session recovery
+directory keeps its location. A competing lock blocks mutations. Conflicting
+state stops reporting. The plugin never migrates or merges receipts. If an
+existing Git receipt cannot be locked for a pause or goal change, the plugin
+tries to record a worktree-local pause for that receipt. The original receipt
+remains in Git. Retry the same goal with write access to the original location.
+Only a successfully confirmed scoped `begin` clears the pause. If neither
+location can be written, an earlier goal might still be active.
+
 ## Recover a blocked local receipt
 
 Recovery never uploads a report, accepts a result, repairs attribution or changes
 server history. Run these commands in the affected worktree with the exact
-capture key supplied by its plugin; do not borrow another conversation's key.
+capture key supplied by its plugin. Use the plugin helper for either location.
+Set `PLUGIN_ROOT` to the installed plugin directory and `KEY` to the session's
+exact capture key. Substitute the inspected SHA-256 digest for `DIGEST` only
+after choosing which receipt to archive or restore.
+
+```sh
+node "$PLUGIN_ROOT/hooks/lib/ai-work-capture-v1.js" recover --workspace . --session "$KEY"
+node "$PLUGIN_ROOT/hooks/lib/ai-work-capture-v1.js" recover --workspace . --session "$KEY" --archive "$DIGEST" --confirm
+node "$PLUGIN_ROOT/hooks/lib/ai-work-capture-v1.js" recover --workspace . --session "$KEY" --restore "$DIGEST" --confirm
+```
+
+For receipts in the Git directory the CLI also supports these commands.
+The CLI alone cannot find worktree-local receipts.
 
 ```sh
 zensu ai-work recover --session <capture-key>
-zensu ai-work recover --session <capture-key> --archive <active-receipt-sha256> --confirm
-zensu ai-work recover --session <capture-key> --restore <archived-receipt-sha256> --confirm
+zensu ai-work recover --session <capture-key> --archive "$DIGEST" --confirm
+zensu ai-work recover --session <capture-key> --restore "$DIGEST" --confirm
 ```
 
 Inspection is offline and returns the active receipt digest, its reason and the
-same session's archives. Archive requires the exact inspected digest and explicit
+same session's archives. The helper also reports `locked: true` if either
+location holds a lock. Archive requires the exact inspected digest and explicit
 confirmation. Restore requires an empty active slot, checks the digest and leaves
 the archive intact. Its working copy is paused using the existing `capturePaused`
 flag, which older plugin versions also honor; only an explicit validated `begin`
@@ -24,11 +64,11 @@ A new, explicitly scoped `begin` preserves an old receipt lacking product or
 feature scope before replacing it, including its pending event and unknown fields.
 The result's `recoveredReceipt` identifies that local archive. Missing or rejected
 new scope leaves the legacy receipt untouched. A fully scoped pending report still
-requires its exact retry or explicit CLI archival; it is never silently retargeted.
+requires its exact retry or explicit archival; it is never silently retargeted.
 
-Archives live at `<git-dir>/zensu-ai-work-v1/recovery/<capture-key>/<sha256>.json`.
+Archives live under `recovery/<capture-key>/<sha256>.json` beside the active receipt.
 They retain the original bytes, event IDs, expected version and any review details.
-They are private, outside tracked files, and are never scanned or submitted by Stop.
+Stop never scans or submits these private archives.
 Restoration does not make legacy scope valid: use a new explicitly confirmed goal
 for new work. Every restored valid receipt requires an explicit `begin` for its original
 goal before retrying; restoration alone never enables Stop reporting. Archival is not evidence that a previous request
@@ -186,8 +226,8 @@ OAuth clients and relayed credentials are refused. Never borrow another account,
 read credential files or change login automatically. Explain unavailable capture
 and continue authorized coding. Keep this independent of Pulse opt-in.
 
-The helper stores a private receipt inside this worktree's Git directory, scoped
-to the host session. It writes stable IDs before requests, binds the API host and
+The helper keeps a [private receipt](#capture-storage-and-sandbox-permissions)
+for this worktree and host session. It writes stable IDs before requests, binds the API host and
 reporting account, and keeps an interrupted submission for an exact retry. A
 conflict remains visible; do not discard the receipt or overwrite another result.
 No automatic historical import or worker delegation is performed.
@@ -308,7 +348,8 @@ that question from `candidates` as described in
 If reporting was explicitly declined, call the same native helper with `pause`
 instead, without goal flags. This is local only; it preserves pending receipts,
 suppresses preflight/context and Stop submissions, and asks no scope questions.
-Only an explicitly authorized, confirmed `begin` clears this pause after success.
+A scope-less `begin` never clears an explicit pause. Only an explicitly
+authorized, confirmed `begin` clears this pause after success.
 A failed or incompatible begin keeps the pause. CLI capability checks run again
 before begin/checkpoint writes, so a later downgrade cannot drop required flags.
 
@@ -350,7 +391,9 @@ passed on. Each failure becomes one internal code with a fixed message:
 | `work_order_session` | `cli_refused`, `login_required` or `account_mismatch` while `ZENSU_SESSION_TOKEN` is set: a work-order session, which capture does not accept | nothing to fix; capture stays off in that session and coding continues |
 | `host_mismatch` | the CLI uses another server | restore the original host |
 | `response_invalid` | the server's answer does not confirm the capture | update the CLI and the server |
-| `receipt_invalid` | an unsafe or invalid receipt, pause marker or recovery archive | inspect it with `zensu ai-work recover` |
+| `receipt_invalid` | an unsafe or invalid receipt, pause marker or recovery archive | inspect it with the offline recovery helper |
+| `capture_storage_denied` | the filesystem or sandbox denied access to capture state | check worktree and Git capture permissions and retry the same operation |
+| `capture_storage_conflict` | both locations contain state for the same session | keep both copies and inspect the conflict before retrying |
 | `capture_busy` | another capture call holds the lock | retry after it finishes |
 | `submission_pending` | an earlier submission is still pending | retry it or archive it |
 | `git_failed` | Git cannot read the worktree | check the worktree |
@@ -358,7 +401,7 @@ passed on. Each failure becomes one internal code with a fixed message:
 | `server_refused` | any other status or code | check access and retry; the message names only the HTTP status and a valid code |
 | `capture_failed` | anything else | retry, with the generic checklist |
 
-A direct `begin`, `checkpoint`, `preflight` or `pause` call that fails prints one line,
+A direct `begin`, `checkpoint`, `preflight`, `pause` or `recover` call that fails prints one line,
 `Zensu AI work capture incomplete [<code>]: <message>`, on stderr and exits 1. That
 includes a direct `checkpoint` whose workspace is not a readable Git worktree: it fails
 with `git_failed`, and only the Stop hook treats such a workspace as `not_started`.
@@ -393,11 +436,12 @@ The Stop hook prints `{"systemMessage": "<message>"}` and exits 0. Measured on C
 0.166.0 with the mock-model probe of `evals/host-hook-contract` (scenario
 `stop-system-message`): the Stop hook ran and printed the field, and the
 `codex exec --json` event stream carried no trace of it. Whether the TUI or an
-app-server client shows it is not measured. The hook therefore also keeps the fixed
-message of the last failure in the Git directory's `zensu-ai-work-v1/last-failure.json`,
-and the next SessionStart primer passes it to the model, which tells the user once;
-the probe measured `sessionStartContextReachesModel` true on Codex 0.166.0. A later
-failure replaces the file, and a Stop that submits a commit or has nothing to report
-removes it. The primer passes on only a message in the plugin's own fixed format. The
-hook stays silent for `not_started`, `no_new_commit`, `uncommitted_work`,
-`already_submitted` and `capture_disabled`, and the receipt keeps schema 1.
+app-server client shows it is not measured. When storage is available, the hook
+also saves the last failure code and limited status fields in
+`<capture-key>.json.failure` beside the receipt. On the next SessionStart for
+that session, the primer regenerates the message from known codes and asks the
+model to tell the user once. The probe measured `sessionStartContextReachesModel`
+true on Codex 0.166.0. A later failure replaces the file. A successful or quiet
+Stop clears only that session's notice. The hook stays silent for `not_started`,
+`no_new_commit`, `uncommitted_work`, `already_submitted` and `capture_disabled`.
+The receipt keeps schema 1.
