@@ -81,6 +81,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.11.13] - 2026-12-20
+
+### Fixed
+
+- **ai-work**: Preserve capture in sandboxed Git worktrees (#129)
+
 ## [0.11.12] - 2026-12-17
 
 ### Fixed
