@@ -151,8 +151,9 @@ function statusText(f) {
 function featuresList(f) {
   return `zensu features list --product ${typeof f.productId === 'string' && UUID.test(f.productId) ? f.productId : '<product-id>'}`;
 }
-function recoverCommand(f) {
-  return `zensu ai-work recover --session ${typeof f.session === 'string' && SESSION.test(f.session) ? f.session : '<capture-key>'}`;
+function recoverCommand(f, helper = f.local) {
+  const command = helper ? 'node "$PLUGIN_ROOT/hooks/lib/ai-work-capture-v1.js" recover --workspace .' : 'zensu ai-work recover';
+  return `${command} --session ${typeof f.session === 'string' && SESSION.test(f.session) ? f.session : '<capture-key>'}`;
 }
 function literal(f) {
   return typeof f.reason === 'string' && f.reason.length <= 400 && !/[\x00-\x1f\x7f]/.test(f.reason) ? f.reason.replace(/[\s.]*$/, '.') : 'The capture request was invalid.';
@@ -194,7 +195,9 @@ const BODY = Object.freeze({
   work_order_session: () => 'this session runs with a work-order session token, and AI work capture accepts only a personal CLI OAuth login, so capture stays off in this session. Coding can continue. No acceptance was recorded.',
   response_invalid: () => 'the Zensu server\'s answer did not confirm this capture: its identity, scope, metadata, review details or review link differ. Update the CLI and the Zensu server, then retry the same task. No acceptance was recorded.',
   receipt_invalid: f => `the local capture receipt, pause marker or recovery archive is unsafe or invalid, so nothing was sent. Inspect it with ${recoverCommand(f)}; never delete or edit receipts to unblock capture. No acceptance was recorded.`,
-  capture_busy: f => `another capture call for this session is still running. Retry after it finishes; a crash can leave a lock that ${recoverCommand(f)} reports for inspection. No acceptance was recorded.`,
+  capture_busy: f => `another capture call for this session is still running. Retry after it finishes; a crash can leave a lock that ${recoverCommand(f, true)} reports for inspection. No acceptance was recorded.`,
+  capture_storage_denied: () => 'the sandbox or filesystem denied access to private capture state. Check read and write access to the worktree and any existing Git capture directory. A previous goal may still be active. Retry the same operation before continuing capture. Keep all receipts and locks intact. No acceptance was recorded.',
+  capture_storage_conflict: () => 'this session has conflicting capture state in Git and the worktree. Reporting has stopped. Inspect both locations before retrying. Keep all receipts, pauses and locks intact. No acceptance was recorded.',
   submission_pending: f => `an earlier submission of this capture is still pending. Retry the same task to send it, or archive it with ${recoverCommand(f)} before you start another task. No acceptance was recorded.`,
   git_failed: () => 'Git could not read this worktree\'s commit or status. Check that the workspace is a Git worktree with at least one commit, then retry the same task. No acceptance was recorded.',
   invalid_request: f => `${literal(f)} No acceptance was recorded.`,

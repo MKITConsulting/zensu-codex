@@ -746,9 +746,11 @@ CLI to the metadata-capable contract before installing this reporter update.
 See the shipped `docs/ai-work-capture.md` for retries and historical unknowns.
 
 Blocked legacy capture receipts are preserved byte-for-byte in a private local
-archive before a new explicitly scoped goal replaces them. The CLI command
-`zensu ai-work recover --session <capture-key>` inspects that session's receipts;
-archival and restoration require an exact receipt digest and `--confirm`.
+archive before a new explicitly scoped goal replaces them. If Git storage is
+read-only, new sessions can use private, ignored worktree storage. The plugin
+helper's `recover` action finds either location. The CLI command
+`zensu ai-work recover --session <capture-key>` inspects Git storage only.
+Archival and restoration require an exact receipt digest and `--confirm`.
 Recovery is offline, preserves pending event IDs, and never submits or accepts work.
 
 Task-description context: prompts without a feature key now automatically retrieve bounded candidates through `zensu knowledge context-search --query <task> --json`. The main agent resolves task and product/repository scope, automatically loads the matching tracked package, and asks only when the feature remains ambiguous. Discovery is not a package receipt. Capability checks and retrieval share a twenty-second deadline; timeout notices identify the failed operation. See the automatic-context documentation for transmitted task text, limits and host support.
