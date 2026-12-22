@@ -201,6 +201,9 @@ const BODY = Object.freeze({
   submission_pending: f => `an earlier submission of this capture is still pending. Retry the same task to send it, or archive it with ${recoverCommand(f)} before you start another task. No acceptance was recorded.`,
   git_failed: () => 'Git could not read this worktree\'s commit or status. Check that the workspace is a Git worktree with at least one commit, then retry the same task. No acceptance was recorded.',
   invalid_request: f => `${literal(f)} No acceptance was recorded.`,
+  access_required: () => 'Confirm Zensu access for this login before using automatic capture. No report was sent.',
+  access_denied: () => 'Automatic Zensu access is off. Pending reports are preserved.',
+  access_unavailable: () => 'Check the personal CLI login, API endpoint and private Zensu access settings. Automatic access is off.',
   capture_failed: () => 'No acceptance was recorded. Check confirmed product binding, personal OAuth login, capture state, permissions and connectivity; retry the same task.',
 });
 const HEAD = Object.freeze({ skipped_missing_feature: 'paused', goal_paused: 'paused' });

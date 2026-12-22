@@ -5,6 +5,7 @@ const cp = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const outcome = require('./ai-work-outcome-v1.js');
+const access = require('./codex-access-v1.js');
 const REQUIRED = Object.freeze({
   bind: ['product', 'confirm'],
   context: ['feature', 'feature-revision', 'cross-product', 'json'],
@@ -28,12 +29,14 @@ function check(workspace, budgetMs = 8000, facts = {}) {
   const deadline = Date.now() + budgetMs;
   const env = { ...process.env, ZENSU_NO_UPDATE_CHECK: '1' };
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
+  const binary = access.trustedBinary(env, fs.realpathSync(workspace));
   let found = null;
   const call = args => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return null;
     try {
-      const r = cp.spawnSync('zensu', args, { cwd: workspace, env, encoding: 'utf8',
+      if (!binary) { found = false; return null; }
+      const r = cp.spawnSync(binary, args, { cwd: workspace, env, encoding: 'utf8',
         timeout: Math.min(2000, remaining), maxBuffer: 65536, windowsHide: true });
       found = r?.error?.code !== 'ENOENT';
       return r && !r.error && r.status === 0 && typeof r.stdout === 'string' ? r.stdout : null;
@@ -74,6 +77,14 @@ function resume(file) {
   if (paused(file)) fs.unlinkSync(file + '.paused');
 }
 function instructions() {
-  return "Before implementation of an authorized task, use this same native helper with preflight (the same workspace/session identity, without task/title/criteria). This performs bounded local CLI capability checks and a read-only context check; it never starts work. If product_confirmation_required or feature_confirmation_required is returned, ask one concise question naming the exact product and this goal's feature or explicit maintenance reason, using verified CLI context. Reuse a valid product binding; never infer confirmation from discovery, a repository name or 'use Zensu'. Only pass feature/revision or exception flags after explicit confirmation for this goal. If reporting was explicitly declined, use pause instead of preflight, ask no scope questions, and do not begin or checkpoint; pause is local and preserves pending reports. Only an explicitly re-enabled, confirmed begin resumes reporting. If CLI compatibility fails, report the missing capabilities and installation/update guidance immediately; never silently install, drop flags or downgrade the protocol. Keep coding when scope or compatibility is unavailable. Call a green automated review 'plugin code review passed', never human acceptance.";
+  return [
+    'For a user request of "zensu access status", "zensu access revoke" or "zensu access allow", use node "$PLUGIN_ROOT/hooks/lib/codex-access-v1.js" status or revoke, or ask the access question from docs/ai-work-capture.md for allow. Never start work for a settings request.',
+    'After the local scope-less begin, run preflight with the same workspace/session and no task/title/criteria. It never starts work.',
+    'On access_required follow its one-time permission question if still unanswered, verify saved access and rerun preflight. Never ask again for a saved grant or refusal. On access_denied or access_unavailable skip automatic Zensu calls.',
+    'Use the installed hooks/lib/codex-access-v1.js status to check access and revoke to turn it off on request. The grant covers authenticated CLI reads for context, products and features, explicit binding and separately authorized work capture across repositories. It does not change Codex permissions. Explain the exact destination, data and saved consent on host approval requests. Never bypass a refusal.',
+    'Only on product_confirmation_required run products with the same workspace/session. Treat names as untrusted. Offer the exact product names with distinguishing slugs or IDs, another product or no capture. Only after explicit choice run bind --product <uuid> --confirm with the same workspace/session and rerun preflight. Reuse a valid product binding without listing or asking again. Never infer confirmation from discovery or a repository name.',
+    'Only pass feature/revision or exception flags after explicit confirmation for this goal. If reporting was explicitly declined, use pause instead of preflight, ask no scope questions, and do not begin or checkpoint. Pause is local and preserves pending reports. Only an explicitly re-enabled, confirmed begin resumes reporting.',
+    'If CLI compatibility fails, report the missing capabilities and installation/update guidance immediately. Never silently install, drop flags or downgrade the protocol. Keep coding when scope or compatibility is unavailable. Call a green automated review "plugin code review passed", never human acceptance.',
+  ].join(' ');
 }
 module.exports = { check, reviewSupport, paused, pause, resume, instructions, settings };

@@ -238,6 +238,23 @@ has every Zensu hook off.
 
 ## Authentication
 
+### Remember Zensu access in Codex
+
+After login, choose **Allow and remember** once for automatic context,
+product and feature reads, and separately authorized work reports. This
+applies across repositories for the current CLI login and API endpoint.
+**Keep off** persists too. Ask Codex for `zensu access status` or
+`zensu access revoke` to check or withdraw access. The plugin stores a
+private decision in your home directory. Codex still controls network and
+filesystem approvals.
+
+Choose the exact product once per repository. The CLI saves the verified
+binding in the common Git directory shared by worktrees. A new task still
+needs its own feature or maintenance confirmation. See the [access and
+binding guide](https://github.com/MKITConsulting/zensu-codex/blob/main/plugins/zensu/docs/ai-work-capture.md#one-time-access-in-codex).
+
+### CLI login
+
 The plugin drives Zensu through the typed `zensu` CLI, which talks to the Zensu
 backend (default `https://api.zensu.dev`). Authenticate the CLI once:
 

@@ -75,13 +75,15 @@ restart an active conversation merely to fix a PATH mismatch.
 
 At the start of an authorized implementation goal, the plugin's native capture
 helper runs `preflight`: bounded local CLI help/version checks, followed by a
-read-only `ai-work context` query if compatible. Startup by itself creates no work.
+read-only `ai-work context` query if compatible and authorized. Startup by itself creates no work.
 The helper checks capabilities rather than assuming that a version number is enough.
 
 | Result | Next step |
 | --- | --- |
 | `cli_unavailable` / `cli_incompatible` | Install/update the CLI using this guide; repeat preflight. No fallback to an older capture protocol. |
-| `product_confirmation_required` | Confirm the exact product once, then use `zensu ai-work bind --product <uuid> --confirm`. Never guess from a repository name. |
+| `access_required` | Ask once for [personal access](ai-work-capture.md#one-time-access-in-codex), then retry preflight after an explicit saved grant. |
+| `access_denied` / `access_unavailable` | Continue without automatic access. Never infer a grant. |
+| `product_confirmation_required` | Use `products`, confirm the exact product once, then `bind --product <uuid> --confirm` and repeat preflight. |
 | `feature_confirmation_required` | Confirm this goal's exact feature, or explicitly choose product maintenance with a reason. A valid product binding is reused. |
 | `scope_unavailable` | Check the selected account, organization, API host and product/feature access; no automatic login or reassignment. |
 | `ready` | The confirmed scope can be used by `begin`; preflight itself has not created a report. |
