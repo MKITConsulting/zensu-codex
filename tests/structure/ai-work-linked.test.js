@@ -20,12 +20,6 @@ function fakeCLI() {
   if (process.cwd() !== checkout && !process.cwd().startsWith(checkout + '/')) process.exit(1);
   process.chdir(process.env.HOME);
   fs.appendFileSync('calls', JSON.stringify(args) + '\n');
-  if (args[0] === '--version') return console.log('zensu 0.22.0');
-  if (args.includes('--help')) {
-    const flags = 'product confirm feature feature-revision cross-product json id title maintenance-reason cross-product-reason source source-version run-kind event-id expected-version artifact criteria-version review-file';
-    for (const name of flags.split(' ')) console.log('  --' + name);
-    return;
-  }
   if (process.env.REFUSE === args[1]) process.exit(1);
   const identity = {
     reportingUserId: 'aa4a33a4-9330-463a-a33c-8182f452637a', organizationId: 'e3e3a8b8-882c-4690-ac8a-e760dda9ef1e',
@@ -60,10 +54,21 @@ test('a linked checkout keeps one private capture when the host regains Git writ
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const main = path.join(home, 'main'), linked = path.join(home, 'linked'), sub = path.join(linked, 'src');
   const env = { HOME: home, PATH: home };
+  env.LOGIN = require('../fixtures/zensu-access.js')(home);
   fs.symlinkSync(cp.execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), path.join(home, 'git'));
   fs.symlinkSync(process.execPath, path.join(home, 'node'));
   fs.symlinkSync('/usr/bin/dirname', path.join(home, 'dirname'));
-  fs.writeFileSync(path.join(home, 'zensu'), '#!/usr/bin/env node\n(' + fakeCLI + ')();\n', { mode: 0o700 });
+  // Keep the bounded health checks independent of per-process Node startup.
+  fs.writeFileSync(path.join(home, 'cli.js'), '(' + fakeCLI + ')();\n');
+  fs.writeFileSync(path.join(home, 'zensu'), [
+    '#!/bin/sh',
+    'case "$*" in',
+    '  "--version") echo "zensu 0.22.0";;',
+    '  "auth status") echo "$LOGIN";;',
+    '  *--help) for name in product confirm feature feature-revision cross-product json id title maintenance-reason cross-product-reason source source-version run-kind event-id expected-version artifact criteria-version review-file; do echo "  --$name"; done;;',
+    '  *) exec node "$HOME/cli.js" "$@";;',
+    'esac', '',
+  ].join('\n'), { mode: 0o700 });
   const git = (cwd, ...args) => cp.execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args],
     { cwd, env: { ...env, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8' }).trim();
   git(home, 'init', '-q', main);
@@ -87,9 +92,10 @@ test('a linked checkout keeps one private capture when the host regains Git writ
     { cwd: main, env, encoding: 'utf8', input: JSON.stringify({ session_id: session, cwd }) });
   let unit;
   try {
-    assert.equal(direct('begin', ...task).status, 'skipped_missing_feature');
-    assert.deepEqual(calls().at(-1), ['ai-work', 'context', '--json']);
+    assert.equal(direct('begin', ...task).status, 'scope_pending');
+    assert.equal(fs.existsSync(path.join(home, 'calls')), false);
     assert.equal(direct('preflight').status, 'feature_confirmation_required');
+    assert.deepEqual(calls().at(-1), ['ai-work', 'context', '--json']);
     unit = direct('begin', ...scoped);
     assert.equal(unit.status, 'recording');
     assert.equal(direct('checkpoint').status, 'no_new_commit');

@@ -173,7 +173,8 @@ test('recovery refuses unsafe archive paths and preserves active bytes on write 
 
 test('goal scope must be explicit, immutable and confirmed by the server', (t) => {
   const { options, state, file } = fixture(t);
-  assert.equal(capture.begin({ ...options, feature: undefined }).status, 'skipped_missing_feature');
+  assert.equal(capture.begin({ ...options, feature: undefined }).status, 'scope_pending');
+  assert.deepEqual(state.calls, []);
   assert.equal(state.unit, null); assert.equal(fs.existsSync(file), false);
   options['feature-revision'] = org;
   capture.begin(options);
@@ -386,6 +387,9 @@ function fixture(t) {
   const options = { feature: actor, source: 'codex', sourceVersion: '1.2.3', workspace, session, task: 'goal-1', title: 'Implement agreed goal', criteria: 'spec-v1' };
   const state = { apiUrl: 'https://api.example.test', actor, head: 'a'.repeat(40), dirty: '', unit: null, units: {}, submits: [], calls: [], failResponse: false };
   const previous = cp.spawnSync;
+  t.mock.method(require(path.join(plugin, 'hooks/lib/codex-access-v1.js')), 'trustedBinary', () => 'zensu');
+  t.mock.method(require(path.join(plugin, 'hooks/lib/codex-access-v1.js')), 'inspect', () =>
+    ({ status: state.access ?? 'access_granted', apiUrl: state.apiUrl, binary: 'zensu' }));
   state.probes = [];
   cp.spawnSync = (command, args, opts) => {
     if (command === 'zensu' && (args[0] === '--version' || args.includes('--help'))) {
@@ -411,8 +415,13 @@ function fixture(t) {
     if (command === 'git') {
       if (args.includes('--absolute-git-dir')) {
         value = path.join(workspace, '.git') + (args.includes('--show-toplevel') ? '\n' + workspace : '');
-      } else if (args[0] === 'ls-files') value = state.tracked ?? '';
+      } else if (args.includes('--git-common-dir')) value = path.join(workspace, '.git');
+      else if (args[0] === 'ls-files') value = state.tracked ?? '';
       else value = args[0] === 'status' ? state.dirty : state.head;
+    } else if (args[0] === 'products') {
+      state.calls.push(args);
+      assert.deepEqual(args, ['products', 'list', '--json']);
+      value = JSON.stringify({ data: state.products });
     } else if (args[0] === 'features') {
       assert.equal(command, 'zensu'); assert.ok(opts.maxBuffer >= 16 * 1024 * 1024);
       assert.deepEqual(args, ['features', 'list', '--product', state.product || other, '--json']);
@@ -423,6 +432,12 @@ function fixture(t) {
       state.calls.push(args);
       const flag = (key) => args[args.indexOf(key) + 1];
       switch (args[1]) {
+        case 'bind':
+          assert.deepEqual(args, ['ai-work', 'bind', '--product', other, '--confirm', '--json']);
+          state.unbound = false;
+          value = { apiUrl: state.apiUrl, productId: other, productName: state.productName,
+            workScope: 'product', ready: true, organizationId: org, reportingUserId: state.actor, ...state.saved };
+          break;
         case 'context': value = { featureId: args.includes('--feature') ? flag('--feature') : null, featureRevisionId: args.includes('--feature-revision') ? flag('--feature-revision') : null, apiUrl: state.apiUrl, ready: !state.unbound, workScope: args.includes('--cross-product') ? 'cross_product' : state.unbound ? 'unassigned' : 'product', productId: args.includes('--cross-product') ? undefined : (state.product || other), productName: state.productName, reportingUserId: state.actor, organizationId: org, ...state.context }; break;
         case 'start': {
           const id = flag('--id');
@@ -462,6 +477,82 @@ function fixture(t) {
   t.after(() => { cp.spawnSync = previous; fs.rmSync(workspace, { recursive: true, force: true }); });
   return { options, state, file: path.join(workspace, '.git/zensu-ai-work-v1', `${session}.json`) };
 }
+
+test('only an explicit product selection binds and a new session reuses it without discovery', t => {
+  const { options, state } = fixture(t);
+  const args = ['--workspace', options.workspace, '--session', session];
+  const invoke = (...argv) => {
+    const output = t.mock.method(process.stdout, 'write', () => true);
+    try { capture.main(argv); return JSON.parse(output.mock.calls[0].arguments[0]); }
+    finally { output.mock.restore(); }
+  };
+  state.access = 'access_required';
+  state.unbound = true;
+  assert.equal(capture.preflight(options).status, 'access_required');
+  assert.throws(() => invoke('products', ...args), { code: 'access_required' });
+  assert.throws(() => invoke('bind', ...args, '--product', other, '--confirm'), { code: 'access_required' });
+  assert.deepEqual(state.calls, []);
+  state.access = 'access_granted';
+  state.productName = 'Sample';
+  state.products = [{ id: other, name: 'Sample', slug: 'example', private: 'do not expose' },
+    { id: actor, name: 'Sample', slug: 'second' }];
+  const list = invoke('products', ...args);
+  assert.equal(list.selectionRequired, true);
+  assert.equal(list.total, 2);
+  assert.deepEqual(list.products[0], { productId: other, name: 'Sample', slug: 'example' });
+  assert.equal(invoke('products', ...args, '--title', 'second').total, 1);
+  assert.throws(() => invoke('bind', ...args, '--product', other), /confirmation/);
+  assert.throws(() => invoke('bind', ...args, '--product', 'invalid', '--confirm'), /UUID/);
+  assert.throws(() => invoke('products', ...args, '--confirm'), /Invalid capture arguments/);
+  state.products.push(state.products[0]);
+  assert.throws(() => invoke('products', ...args), { code: 'response_invalid' });
+  assert.ok(state.unbound);
+  const lock = path.join(options.workspace, '.git', 'zensu-product-bind.lock');
+  fs.writeFileSync(lock, 'busy');
+  assert.throws(() => invoke('bind', ...args, '--product', other, '--confirm'), { code: 'capture_busy' });
+  assert.ok(state.unbound);
+  // An old timestamp does not prove a writer has stopped. Only the operator
+  // confirming no writer remains can recover an abandoned lock.
+  fs.utimesSync(lock, 1, 1);
+  assert.throws(() => invoke('bind', ...args, '--product', other, '--confirm'), { code: 'capture_busy' });
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'busy');
+  fs.unlinkSync(lock);
+  const bound = invoke('bind', ...args, '--product', other, '--confirm');
+  assert.equal(fs.existsSync(lock), false);
+  assert.deepEqual(bound, { status: 'product_bound', productId: other, productName: 'Sample' });
+  state.calls.length = 0;
+  args[3] = 'scv1_' + 'e'.repeat(64);
+  assert.deepEqual(invoke('products', ...args), bound);
+  assert.deepEqual(invoke('bind', ...args, '--product', other, '--confirm'), bound);
+  assert.throws(() => invoke('bind', ...args, '--product', actor, '--confirm'), { code: 'binding_mismatch' });
+  const fresh = invoke('preflight', ...args);
+  assert.equal(fresh.status, 'feature_confirmation_required');
+  assert.equal(fresh.productName, 'Sample');
+  assert.ok(state.calls.every(a => a[1] === 'context'));
+  state.contextError = true;
+  assert.throws(() => invoke('products', ...args), { code: 'cli_failed' });
+  assert.equal(state.unit, null);
+});
+
+test('revocation blocks pending retries, new declarations and candidates without dropping the pending event', t => {
+  const { options, state, file } = fixture(t);
+  capture.begin(options);
+  state.head = 'e'.repeat(40);
+  state.failResponse = true;
+  assert.throws(() => capture.checkpoint(options));
+  const bytes = fs.readFileSync(file);
+  state.access = 'access_denied';
+  state.calls.length = 0;
+  assert.equal(capture.preflight(options).status, 'access_denied');
+  assert.throws(() => capture.checkpoint({ ...options, hook: true }), { code: 'access_denied' });
+  assert.throws(() => capture.candidates({ workspace: options.workspace, title: 'Search' }), { code: 'access_denied' });
+  assert.throws(() => capture.begin({ ...options, session: 'scv1_' + 'e'.repeat(64) }), { code: 'access_denied' });
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  capture.begin({ ...options, feature: undefined });
+  state.access = 'access_granted';
+  assert.equal(capture.checkpoint(options).status, 'skipped_missing_feature');
+  assert.deepEqual(state.calls, []);
+});
 
 test('captures one goal and one exact version, with no acceptance command', (t) => {
   const { options, state } = fixture(t);
@@ -892,6 +983,7 @@ const FULL_HELP = {
 };
 const FAKE_ZENSU = [
   '#!/bin/sh',
+  '[ "$1 $2" = "auth status" ] && { /bin/cat "$FAKE/login"; exit 0; }',
   '[ "$1" = --version ] && { /bin/cat "$FAKE/version"; exit 0; }',
   'for a in "$@"; do [ "$a" = --help ] && { /bin/cat "$FAKE/help-$2" 2>/dev/null; exit 0; }; done',
   '[ -f "$FAKE/error-$2" ] && { /bin/cat "$FAKE/error-$2" >&2; exit 1; }',
@@ -939,6 +1031,7 @@ function hostRig(t) {
       fs.rmSync(captureDir, { recursive: true, force: true });
       Object.assign(rig, { apiUrl, cli });
       const write = (name, value) => fs.writeFileSync(path.join(fake, name), value);
+      write('login', require('../fixtures/zensu-access.js')(dir, apiUrl));
       write('version', `zensu ${cliVersion} (commit fake)\n`);
       for (const [name, flags] of Object.entries(help)) write(`help-${name}`, flags.map(flag => `      --${flag} string   description`).join('\n') + '\n');
       for (const [name, value] of Object.entries(errors)) write(`error-${name}`, value);
@@ -961,6 +1054,20 @@ function hostRig(t) {
   };
   return rig.configure();
 }
+
+test('preflight and scope-less begin never probe a checkout-controlled zensu', t => {
+  const { repo, key, env } = hostRig(t);
+  fs.writeFileSync(path.join(repo, 'zensu'), '#!/bin/sh\necho called > "$FAKE/probed"\n', { mode: 0o700 });
+  const settings = env();
+  settings.PATH = [repo, settings.PATH].join(path.delimiter);
+  for (const action of ['preflight', 'begin']) {
+    const args = [helperPath, action, '--workspace', repo, '--session', key];
+    if (action === 'begin') args.push('--task', 'test', '--title', 'Check trust', '--criteria', 'v1');
+    const result = cp.spawnSync(process.execPath, args, { env: settings, encoding: 'utf8' });
+    assert.equal(JSON.parse(result.stdout).status, 'cli_unavailable');
+    assert.equal(fs.existsSync(path.join(settings.FAKE, 'probed')), false);
+  }
+});
 
 test('the CLI error line is read for status and code only, through an allowlist', () => {
   const settings = preflightHelper.settings;
@@ -1118,8 +1225,8 @@ test('a paused or unscoped goal names zensu features list with the product', (t)
   assert.ok(shown.startsWith('Zensu AI work capture paused [goal_paused]: '), shown);
   assert.ok(shown.includes(`zensu features list --product ${other}`), shown);
   const first = capture.begin({ ...options, session: `scv1_${'c'.repeat(64)}`, feature: undefined });
-  assert.equal(first.status, 'skipped_missing_feature');
-  assert.ok(first.reason.includes(`zensu features list --product ${other}`), first.reason);
+  assert.equal(first.status, 'scope_pending');
+  assert.match(first.reason, /preflight/);
 });
 test('the Stop hook stays quiet without news and shows a new submission with its review link', { skip: POSIX_ONLY }, (t) => {
   const rig = hostRig(t);
@@ -1421,7 +1528,7 @@ function localReceipt(options) {
 test('a sandbox denial uses one private slot across permission changes and exact pending retries', t => {
   const { options, file, state } = fixture(t);
   const deny = denyStorage(t, 'mkdirSync', 'EPERM', p => p === path.dirname(file));
-  assert.equal(capture.begin({ ...options, feature: undefined }).status, 'skipped_missing_feature');
+  assert.equal(capture.begin({ ...options, feature: undefined }).status, 'scope_pending');
   const first = capture.begin(options);
   const local = localReceipt(options);
   assert.equal(fs.statSync(local).mode & 0o777, 0o600);

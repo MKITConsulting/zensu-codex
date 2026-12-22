@@ -1,5 +1,9 @@
 # Automatic feature context
 
+Codex checks [one-time access](ai-work-capture.md#one-time-access-in-codex)
+before sending a query or feature reference. Until access is granted the hook
+provides local guidance only. A refusal leaves context off across sessions.
+
 The prompt hook loads a context package when the main user prompt contains one distinct explicit KEY-N reference. This applies to questions, planning, reviews and direct implementation as well as tracked implementation. A hook call creates an ordinary authenticated retrieval receipt, visible in the existing Context Board. It never starts TDD, a review chain, a sync or a feature mutation.
 
 The hook checks the installed CLI for `--agent` and `--context-load`, then calls `zensu knowledge context-pack <feature-ref> --json --agent codex`. Authentication and the configurable SaaS/self-hosted endpoint remain owned by the CLI. For explicit keys only the key and host label are transmitted. Without a key, discovery sends up to 2,000 characters of the current human task prose to the configured Zensu backend after excluding fenced/quoted blocks, URLs and file-path tokens. It never sends session IDs or the chat transcript. The existing knowledge search may use its configured embedding provider; its full-text fallback remains available for self-hosted installations.

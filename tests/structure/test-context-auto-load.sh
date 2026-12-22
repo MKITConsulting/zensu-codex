@@ -2,7 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
 PLUGIN="${CONTEXT_TEST_PLUGIN_ROOT:-$ROOT/plugins/zensu}"
-node - "$PLUGIN" <<'NODE'
+node - "$PLUGIN" "$ROOT" <<'NODE'
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -277,12 +277,14 @@ try {
       [prefix + '_PLUGIN_ROOT']: root, [prefix + '_PROJECT_DIR']: cwd,
       CONTEXT_TEST_LOG: path.join(temporary, 'calls.jsonl'), CONTEXT_TEST_PACK: path.join(temporary, 'pack.json') };
     fs.writeFileSync(env.ZENSU_CONFIG, '{}');
+    env.LOGIN = require(path.join(process.argv[3], 'tests/fixtures/zensu-access.js'))(temporary);
     fs.writeFileSync(env.CONTEXT_TEST_PACK, JSON.stringify(pack));
     env.CONTEXT_TEST_CANDIDATES=path.join(temporary,'candidates.json');
     fs.writeFileSync(env.CONTEXT_TEST_CANDIDATES,JSON.stringify({candidates:[{item_id:item,feature_id:id,product_id:id,title:'Login',excerpt:'Account login'}],selection_required:true,bounded:true}));
     // Shell builtins keep this fixture independent of Node startup contention.
     // Arguments come only from the fixed CLI grammar exercised in this suite.
     fs.writeFileSync(binary, `#!/bin/bash
+[ "$1 $2" = "auth status" ] && { printf '%s\\n' "$LOGIN"; exit 0; }
 {
   printf '['
   separator=''
@@ -297,6 +299,16 @@ case "$*" in *--help*) printf '%s' '--agent --context-load --query';; *context-s
     const calls = () => fs.readFileSync(env.CONTEXT_TEST_LOG,'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
     const run = (patch={},environment={},target=script,args=[]) => spawnSync('bash',[target,...args],{input:JSON.stringify({...payload,...patch}),env:{...env,...environment},cwd,encoding:'utf8',timeout:12000});
     let actualOutput;
+    check('without a matching access grant the shipped hook sends no task or feature key', () => {
+      for (const prompt of ['Explain ZEN-42', 'Implement the new lookup']) {
+        clear();
+        const result = run({prompt}, { LOGIN: env.LOGIN.replace('fixture@', 'changed@') });
+        assert.match(result.stdout, /Allow and remember/);
+        assert(!result.stdout.includes(prompt));
+        assert.deepEqual(calls(), []);
+      }
+      clear();assert.equal(run({prompt:'zensu access revoke'}).stdout,'');assert.deepEqual(calls(), []);
+    });
     check('shipped hook invokes the tracked CLI and returns the server receipt', () => {
       clear(); const result=run();assert.equal(result.status,0,result.stderr);actualOutput=JSON.parse(result.stdout);
       const context=actualOutput.additionalContext||actualOutput.hookSpecificOutput?.additionalContext;

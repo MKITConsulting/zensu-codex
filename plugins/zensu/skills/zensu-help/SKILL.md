@@ -81,6 +81,7 @@ Before answering questions in the right column, `Read` the source file in the le
 | What's enforced vs advisory on Codex | `README.md` § Capabilities & enforcement on Codex |
 | Platform support, requirements, Windows caveats | `README.md` § Requirements |
 | Install / auth / troubleshooting (`zensu` CLI not found, OAuth login, auth errors) | `README.md` § Install + § Authentication + § Troubleshooting |
+| Remembered access, revoke, automatic reads and product binding | `docs/ai-work-capture.md` § One-time access in Codex + § Confirmed product scope |
 
 ## Response Style
 
