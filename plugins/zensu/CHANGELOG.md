@@ -82,6 +82,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.12.0] - 2026-12-22
+
+### Added
+
+- **access**: Remember Zensu consent and reuse confirmed repository products (#131)
+
 ## [0.11.13] - 2026-12-20
 
 ### Fixed
