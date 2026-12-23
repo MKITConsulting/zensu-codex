@@ -83,6 +83,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.13.0] - 2026-12-23
+
+### Added
+
+- **update**: Review plugin changes and approve pending Zensu hooks together (#133)
+
 ## [0.12.0] - 2026-12-22
 
 ### Added
