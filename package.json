@@ -4,6 +4,7 @@
   "private": true,
   "description": "Runtime and eval tooling for the zensu-codex plugin. Session Control hooks require Node.js 20; Promptfoo 0.121.20 powers contract and live validation.",
   "scripts": {
+    "zensu:update": "node scripts/zensu-update.js",
     "test": "bash tests/run-all.sh",
     "test:self-check": "bash tests/run-all.sh --self-check",
     "eval": "bash tests/run-all.sh --live",

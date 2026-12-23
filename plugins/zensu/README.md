@@ -18,6 +18,7 @@
 - [Agent & workflow overview](#agent--workflow-overview)
 - [Requirements](#requirements)
 - [Install](#install)
+  - [Review a Zensu plugin update](#review-a-zensu-plugin-update)
 - [Authentication](#authentication)
 - [What you get](#what-you-get)
   - [The zensu CLI](#the-zensu-cli)
@@ -192,6 +193,49 @@ new session) afterward.
 
 (Optional) To carry the Zensu conventions even with hooks disabled, append this
 repo's `AGENTS.zensu.md` to `~/.codex/AGENTS.md`.
+
+### Review a Zensu plugin update
+
+After updating the plugin in Codex, run the assistant from a trusted Git
+checkout of this repository with the release tags available. It uses Node.js
+and the Codex CLI on your PATH. No npm install is required. The assistant
+stays outside the installed plugin so reviewing a release never requires
+running its hook scripts.
+
+```bash
+npm run zensu:update
+```
+
+The assistant checks the installed files against the local release tag,
+lists changed files and shows each hook's command and status. The comparison
+starts at the nearest older local release tag. If you skipped releases, pass
+your previous version with `--from`. The comparison tag does not establish
+which version you previously trusted.
+
+| Input | Effect |
+|---|---|
+| File number | Inspect the patch for a single file. |
+| `diff` | Read the full plugin patch and return to the same decision. |
+| Enter | Cancel without granting trust. |
+| `trust` | Approve the listed enabled, pending `zensu@zensu` hooks together. |
+
+Hooks can run outside the sandbox. Approval applies across projects for
+this Codex home. Review the changes before confirming. The assistant checks
+the release and hook list again, sends one version-checked Codex configuration
+update, then verifies the result. It leaves disabled, managed, already trusted
+and unrelated hooks alone. If a chat missed `SessionStart`, reopen it.
+
+```bash
+# Inspect without a prompt or any trust changes, optionally saving the patch
+node scripts/zensu-update.js --preview
+node scripts/zensu-update.js --preview --diff --from 0.11.13
+```
+
+Redirected input or output also selects preview mode. If the installed tag
+is missing, fetch that release tag from the official repository. If the
+files differ or Codex cannot report content-bound approvals, inspect the
+installation and use `/hooks` for manual review. The assistant never installs
+an update or grants trust to future releases.
 
 ### Trust the hooks (required, and again after updates)
 
@@ -509,8 +553,9 @@ so inherited root variables cannot redirect them to another checkout.
   are plugin hooks: enable plugin hooks and **Trust** them via `codex /hooks`
   (see Install). They are independent of Zensu CLI auth.
 - **Zensu stops working after a plugin update** — on Codex 0.166.0 an update
-  marks every Zensu hook `modified`, and Codex skips them without notice: open
-  `/hooks` and trust every Zensu hook again. The next message, main-thread tool
+  marks every Zensu hook `modified`, and Codex skips them without notice. Use
+  the [update assistant](#review-a-zensu-plugin-update) or review the Zensu
+  hooks in `/hooks`. The next message, main-thread tool
   call or turn end re-binds the open chat to the updated plugin; if it does not,
   reopen the chat. If the hook reports a missing workflow document, follow the recovery instructions below.
 - **The workflow document disappeared after a worktree was recreated.** Open the

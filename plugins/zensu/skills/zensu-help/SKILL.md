@@ -70,6 +70,7 @@ Before answering questions in the right column, `Read` the source file in the le
 | TDD FSM details, phase transitions, gate logic, logging | `docs/tdd-manager-workflow.md` + `README.md` § The TDD engine |
 | Documentation: doc types, how to write code-grounded feature/wiki docs | `docs/documentation-guide.md` |
 | Hook scripts (what each does, when it fires) | `README.md` § Lifecycle hooks + `hooks/<script>.sh` source |
+| Review plugin changes and approve pending Zensu hooks together | `README.md` § Review a Zensu plugin update. The user runs the assistant in a trusted repository checkout and makes the trust decision in their terminal. Never confirm on their behalf. |
 | Data flow, what's transmitted, retention, self-hosting | `README.md` § Authentication + `skills/pulse/SKILL.md` |
 | Pulse session lifecycle, idempotency, privacy guarantees | `skills/pulse/SKILL.md` |
 | zen-mode: the low-noise answer contract, the `ZENSU CHAIN ANCHOR` line, `zen off` / `--on` / `--off`, `hooks.zenMode` / `hooks.zenModeDefault` | `skills/zen-mode/SKILL.md` + `hooks/lib/zen-mode-v1.js` |

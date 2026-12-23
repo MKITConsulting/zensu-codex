@@ -36,7 +36,8 @@
     "test-zen-mode.sh",
     "test-zensu-help-install-artifact.sh",
     "test-zensu-help-packaging.sh",
-    "test-zensu-plm-neutral-v1.sh"
+    "test-zensu-plm-neutral-v1.sh",
+    "test-zensu-update.sh"
   ],
   "localStructureTests": [
     "test-codex-promptfoo-wrapper.sh"
