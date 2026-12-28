@@ -84,6 +84,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.13.1] - 2026-12-28
+
+### Fixed
+
+- **update**: Keep Zensu approvals valid across unrelated config changes (#135)
+
 ## [0.13.0] - 2026-12-23
 
 ### Added
