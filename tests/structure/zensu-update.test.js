@@ -43,12 +43,21 @@ function fixture(t) {
   hooks.push({ ...hooks[0], pluginId: 'zensu@other', key: 'zensu@other:hooks/hooks.json:session_start:0:0' });
   const writes = [];
   const output = [];
-  const state = { version: 'v1', apply: true, hooks, writes, output, root, git };
+  const config = {
+    plugins: { [id]: { enabled: true } },
+    hooks: { state: { [hooks[0].key]: { trusted_content_hash: 'previous' } } },
+  };
+  const state = { version: 'v1', config, apply: true, hooks, writes, output, root, git };
   const request = async (method, params) => {
     if (method === 'hooks/list') return { data: [{ cwd: repo, hooks: structuredClone(hooks), errors: [] }] };
-    if (method === 'config/read') return { layers: [{ name: { type: 'user', file: path.join(home, 'config.toml') }, version: state.version }] };
+    if (method === 'config/read') return { layers: [{
+      name: { type: 'user', file: path.join(home, 'config.toml') },
+      config: structuredClone(state.config), version: state.version,
+    }] };
     assert.equal(method, 'config/batchWrite');
     writes.push(params);
+    state.beforeWrite?.();
+    if (params.expectedVersion !== state.version) throw Error('Concurrent edit');
     if (state.apply) for (const edit of params.edits) {
       const match = hooks.find(h => edit.keyPath === 'hooks.state."' + h.key + '".trusted_hash');
       assert.ok(match);
@@ -57,6 +66,7 @@ function fixture(t) {
     }
     return { status: 'ok' };
   };
+  state.request = request;
   state.run = (options = {}) => review({
     repo, home, request, write: str => output.push(str),
     ...options,
@@ -135,10 +145,51 @@ test('default refusal, no unattended flag and no second prompt on cancellation',
   assert.throws(() => parseArgs(['--from', '../old']));
 });
 
-test('fail closed on changed files, metadata, hash, configuration or selection during review', async t => {
+test('an unrelated edit while the user reviews does not discard trust', async t => {
+  const f = fixture(t);
+  let questions = 0;
+  await f.run({ ask() {
+    questions++;
+    f.config.projects = { elsewhere: { trust_level: 'untrusted' } };
+    f.config.hooks.state[f.hooks[4].key] = { enabled: false };
+    f.version = 'v2';
+    return 'trust';
+  } });
+  assert.equal(questions, 1);
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.writes[0].expectedVersion, 'v2');
+  assert.deepEqual(f.writes[0].edits.map(e => e.value), f.hooks.slice(0, 2).map(h => h.currentHash));
+  assert.equal(f.hooks[4].trustStatus, 'modified');
+});
+
+test('the prompt holds no server open and verification uses a fresh connection', async t => {
+  const f = fixture(t);
+  const calls = [];
+  await f.run({
+    disconnect() { calls.push('close'); },
+    ask() { calls.push('prompt'); return 'trust'; },
+    request(method, params) { calls.push(method); return f.request(method, params); },
+  });
+  assert.deepEqual(calls, [
+    'config/read', 'hooks/list', 'close', 'prompt',
+    'config/read', 'hooks/list', 'config/batchWrite', 'close',
+    'config/read', 'hooks/list',
+  ]);
+});
+
+test('a conflicting edit after the final check prevents the write without a retry', async t => {
+  const f = fixture(t);
+  f.beforeWrite = () => { f.version = 'v2'; };
+  await assert.rejects(f.run({ ask: () => 'trust' }), /Concurrent edit/);
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.hooks[0].trustStatus, 'modified');
+});
+
+test('fail closed on changed files, metadata, hash, Zensu settings or selection during review', async t => {
   for (const change of [
     f => { f.hooks[0].currentHash = f.hooks[1].currentHash; },
-    f => { f.version = 'v2'; },
+    f => { f.config.hooks.state[f.hooks[0].key].trusted_content_hash = 'other'; f.version = 'v2'; },
+    f => { f.config.plugins['zensu@zensu'].enabled = false; f.version = 'v2'; },
     f => { f.hooks[2].enabled = true; },
     f => { fs.appendFileSync(path.join(f.root, 'README.md'), 'changed'); },
     f => { f.hooks[1].command = 'different'; },
@@ -147,6 +198,13 @@ test('fail closed on changed files, metadata, hash, configuration or selection d
     await assert.rejects(f.run({ ask: async () => { change(f); return 'trust'; } }));
     assert.equal(f.writes.length, 0);
   }
+});
+
+test('a host with no user settings cannot silently replace the config version', async t => {
+  const f = fixture(t);
+  f.config = undefined;
+  await assert.rejects(f.run({ ask() { f.version = 'v2'; return 'trust'; } }));
+  assert.equal(f.writes.length, 0);
 });
 
 test('reject ambiguous ownership, malformed keys, missing registrations and unverified files', async t => {
@@ -175,4 +233,17 @@ test('report a failed read-back without repeating the write', async t => {
   f.apply = false;
   await assert.rejects(f.run({ ask: async () => 'trust' }), /verif/i);
   assert.equal(f.writes.length, 1);
+});
+
+test('distinguish a lost verification connection from a rejected write', async t => {
+  const f = fixture(t);
+  await assert.rejects(f.run({
+    ask: () => 'trust',
+    request(method, params) {
+      if (f.writes.length) throw Error('Private host details');
+      return f.request(method, params);
+    },
+  }), /^Error: Codex accepted the update, but a fresh check failed\. Inspect \/hooks before retrying\.$/);
+  assert.equal(f.writes.length, 1);
+  assert.doesNotMatch(f.output.join('\n'), /Verified 2 new/);
 });
