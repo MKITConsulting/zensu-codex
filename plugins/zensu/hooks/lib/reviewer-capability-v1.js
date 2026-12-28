@@ -251,7 +251,7 @@ function spawnShadowViolation(payload, trusted) {
   }
   const binds = `the review window is open and ${defines}, which this spawn binds${spawn.named ? '' : ' because it names no agent_type'}`;
   if (spawn.role === DEFAULT_ROLE) {
-    return `${binds}; when spawn_agent lists an installed Zensu reviewer role that no .codex file the gate reads defines, spawn the reviewer with it as agent_type, otherwise spawn no reviewer and ask the user to install the reviewer roles (README install step 5) or to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
+    return `${binds}; when spawn_agent lists an installed Zensu reviewer role that no .codex file the gate reads defines, spawn the reviewer with it as agent_type, otherwise spawn no reviewer and ask the user to make the reviewer roles available (see README section on Subagents) or to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
   }
   return `${binds}; spawn it once the review chain is done, or ask the user to remove that definition (${NEW_CHAT}), ${HANDS_OFF}`;
 }
