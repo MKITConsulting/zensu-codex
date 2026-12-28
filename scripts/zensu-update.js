@@ -122,8 +122,8 @@ function registrations(root) {
 }
 
 async function snapshot({ request, repo, home }) {
-  const config = await request('config/read', { cwd: repo, includeLayers: true });
-  const users = config.layers?.filter(l => l.name.type === 'user') || [];
+  const { layers } = await request('config/read', { cwd: repo, includeLayers: true });
+  const users = layers?.filter(l => l.name.type === 'user') || [];
   if (users.length !== 1 || users[0].name.file !== path.join(home, 'config.toml') || !users[0].version) {
     throw Error('Cannot identify a versioned Codex user configuration.');
   }
@@ -153,7 +153,15 @@ async function snapshot({ request, repo, home }) {
     };
   });
   if (expected.size) throw Error('Missing Zensu hook registrations. Check /hooks.');
-  return { version, tree, root, configVersion: users[0].version, hooks: hooks.sort((a, b) => a.key.localeCompare(b.key)) };
+  // The user layer also changes when Codex saves unrelated project settings.
+  // Keep its revision for the conditional write, separate from what was reviewed.
+  const { config, version: configVersion } = users[0];
+  const settings = config ? {
+    plugin: config.plugins?.[ID],
+    trust: Object.fromEntries(Object.entries(config.hooks?.state ?? {}).filter(([key]) => key.startsWith(ID + ':'))),
+  } : { configVersion };
+  hooks.sort((a, b) => a.key.localeCompare(b.key));
+  return { configVersion, reviewed: { version, tree, root, hooks, settings } };
 }
 
 const pending = h => ['modified', 'untrusted'].includes(h.status);
@@ -162,8 +170,8 @@ const safe = str => str.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Cf}]/gu,
   c => '\\u{' + c.codePointAt(0).toString(16) + '}');
 
 async function review(options) {
-  const { request, repo, write, ask, preview, diff, from } = options;
-  const before = await snapshot(options);
+  const { request, disconnect, repo, write, ask, preview, diff, from } = options;
+  const { reviewed: before } = await snapshot(options);
   const changes = releaseDiff(repo, before.version, before.tree, from);
   const selected = before.hooks.filter(pending);
   write('Zensu update assistant  |  ' + ID + '  |  installed v' + before.version);
@@ -186,6 +194,9 @@ async function review(options) {
   }
   if (!selected.length) return write('\nNo pending enabled Zensu hooks. Nothing changed.');
   if (preview || !ask) return write('\nPreview only. No approvals written.');
+  // A terminal can stay open for hours. Do not keep an idle server or use its
+  // cached view of the installation when the user eventually confirms.
+  await disconnect?.();
   write('\nHooks can run outside the sandbox. Approval applies across projects.');
   const prompt = 'Inspect a file by number, diff for all changes, or Enter to cancel.\n' +
     'Type trust to approve ' + selected.length + ' pending hooks for ' + ID + ' v' + before.version + ': ';
@@ -197,19 +208,29 @@ async function review(options) {
     write(safe(changes.patch(file)));
   }
 
-  // Recheck the reviewed bytes, selection and opaque Codex approval values.
-  // Never substitute hashes from a later scan or retry against a newer config.
-  if (!isDeepStrictEqual(before, await snapshot(options))) throw Error('The review changed. Run the assistant again.');
+  write('Checking the reviewed release and Zensu permissions again...');
+  const { reviewed: current, configVersion } = await snapshot(options);
+  if (!isDeepStrictEqual(before, current)) {
+    throw Error('The Zensu installation, hook selection or trust settings changed. No approvals written. Review again.');
+  }
+  // Only send the originally reviewed hashes. A concurrent edit after the
+  // recheck must still cause a conflict, without an automatic retry.
   const edits = selected.map(h => ({
     keyPath: 'hooks.state."' + h.key + '".trusted_hash', mergeStrategy: 'upsert', value: h.hash,
   }));
-  await request('config/batchWrite', { edits, expectedVersion: before.configVersion, reloadUserConfig: true });
-  const after = await snapshot(options);
+  await request('config/batchWrite', { edits, expectedVersion: configVersion, reloadUserConfig: true });
+  let after;
+  try {
+    await disconnect?.();
+    after = (await snapshot(options)).reviewed;
+  } catch {
+    throw Error('Codex accepted the update, but a fresh check failed. Inspect /hooks before retrying.');
+  }
   const wanted = before.hooks.map(h => pending(h) ? { ...h, status: 'trusted' } : h);
   if (before.tree !== after.tree || before.version !== after.version || !isDeepStrictEqual(wanted, after.hooks)) {
     throw Error('Could not verify the written approvals. Inspect /hooks before retrying.');
   }
-  write('Verified ' + selected.length + ' new Zensu approvals. Reopen the chat if SessionStart was missed.');
+  write('Verified ' + selected.length + ' new Zensu approvals in a fresh Codex process. Reopen the chat if SessionStart was missed.');
 }
 
 async function main() {
@@ -217,10 +238,26 @@ async function main() {
   if (options.help) return console.log(HELP);
   const home = fs.realpathSync(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
   const repo = fs.realpathSync(path.join(__dirname, '..'));
-  const client = new AppServerClient({ codex: 'codex', env: { ...process.env, CODEX_HOME: home }, cwd: repo });
+  let client;
+  const disconnect = async () => {
+    await client?.close();
+    client = undefined;
+  };
   const request = async (method, params) => {
+    if (!client) {
+      client = new AppServerClient({ codex: 'codex', env: { ...process.env, CODEX_HOME: home }, cwd: repo });
+      try {
+        await client.request('initialize', { clientInfo: { name: 'zensu-update', version: '1.0.0' }, capabilities: { experimentalApi: true } });
+        client.notify('initialized');
+      } catch { throw Error('Could not start the Codex app server. Check your CLI and Codex home.'); }
+    }
     try { return await client.request(method, params); }
-    catch { throw Error('Codex ' + method + ' failed. Check /hooks and your CLI version.'); }
+    catch {
+      if (method === 'config/batchWrite') {
+        throw Error('Codex did not confirm the write. Run with --preview to check the current approvals before retrying.');
+      }
+      throw Error('Codex ' + method + ' failed. Check /hooks and your CLI version.');
+    }
   };
   let input;
   const ask = process.stdin.isTTY && process.stdout.isTTY ? prompt => new Promise(resolve => {
@@ -229,12 +266,10 @@ async function main() {
     input.question(prompt, line => { resolve(line.trim()); input.close(); });
   }) : undefined;
   try {
-    await request('initialize', { clientInfo: { name: 'zensu-update', version: '1.0.0' }, capabilities: { experimentalApi: true } });
-    client.notify('initialized');
-    await review({ ...options, repo, home, request, write: console.log, ask });
+    await review({ ...options, repo, home, request, disconnect, write: console.log, ask });
   } finally {
     input?.close();
-    await client.close();
+    await disconnect();
   }
 }
 
