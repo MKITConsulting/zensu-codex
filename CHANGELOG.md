@@ -85,6 +85,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.13.2] - 2026-12-28
+
+### Changed
+
+- **codex**: Document Zensu hook approval and remove manual subagent copying (#137)
+
 ## [0.13.1] - 2026-12-28
 
 ### Fixed
