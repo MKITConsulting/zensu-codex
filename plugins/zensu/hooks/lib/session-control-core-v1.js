@@ -815,7 +815,9 @@ function supersedeContext(file, options) {
   if (options.expectedPluginRoot && existing.plugin_root !== options.expectedPluginRoot) {
     fail('session installation changed during recovery; retry the request');
   }
-  options.prepareExisting?.(expected);
+  // Only the caller that actually replaces the installation sees the old
+  // record. Concurrent registrars above find the new context under this lock.
+  options.prepareExisting?.(expected, existing);
   atomicReplaceJson(file, expected);
   return expected;
 }

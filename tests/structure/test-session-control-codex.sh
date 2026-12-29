@@ -1049,9 +1049,10 @@ SID_ADOPT_RACE="codex/open chat with two parallel tool hooks"
 SID_ADOPT_EDIT="codex/open chat whose first call is an edit"
 SID_ADOPT_EDIT_PAIR="codex/open chat whose first edit meets both gates"
 SID_ADOPT_STOP="codex/open chat that only answers in text"
+SID_ADOPT_RESTORE="codex/open chat restored during an update by a tool hook"
 for sid in "$SID_ADOPT_GATE" "$SID_ADOPT_PROMPT" "$SID_ADOPT_FOREIGN" "$SID_ADOPT_OUTSIDE" "$SID_ADOPT_SUBAGENT" \
   "$SID_ADOPT_PROMPT_AGENT" "$SID_ADOPT_STATE_MISSING" "$SID_ADOPT_STATE_BAD" "$SID_ADOPT_CORRUPT" "$SID_ADOPT_STORE" \
-  "$SID_ADOPT_RACE" "$SID_ADOPT_EDIT" "$SID_ADOPT_EDIT_PAIR" "$SID_ADOPT_STOP"; do
+  "$SID_ADOPT_RACE" "$SID_ADOPT_EDIT" "$SID_ADOPT_EDIT_PAIR" "$SID_ADOPT_STOP" "$SID_ADOPT_RESTORE"; do
   adopt_start "$sid" "$ADOPT_OLD_NATIVE"
 done
 adopt_start "$SID_ADOPT_BACK" "$ADOPT_NEW_NATIVE"
@@ -1118,10 +1119,27 @@ else
   check "the capability gate re-binds an open session whose installation was replaced by a newer sibling and allows the call" FAIL
 fi
 
+updated_main_context() {
+  RECORD="${3:-$(adopt_record "$1")}" KEY="$(session_key "$1")" node -e '
+    const fs = require("node:fs");
+    const record = JSON.parse(fs.readFileSync(process.env.RECORD));
+    const {hookEventName, additionalContext: text} = JSON.parse(fs.readFileSync(0)).hookSpecificOutput;
+    if (hookEventName !== process.argv[1] || text.split("[zensu-session-context]").length !== 2) process.exit(1);
+    for (const field of ["plugin_root", "project_root"]) {
+      if (!text.includes(field + "=" + JSON.stringify(record[field]))) process.exit(1);
+    }
+    for (const field of ["runtime_digest", "session_id_hash"]) {
+      if (!text.includes(field + "=" + record[field])) process.exit(1);
+    }
+    if (!text.includes("principal=main-v1") || !text.includes("ZENSU_SESSION_KEY=" + process.env.KEY)) process.exit(1);
+  ' "$2"
+}
+
 ADOPT_PROMPT_OUT="$(adopt_prompt "$SID_ADOPT_PROMPT" "$ADOPT_NEW_NATIVE" "$ADOPT_PROJECT")"
 ADOPT_PROMPT_RC=$?
 ADOPT_PROMPT_AGAIN="$(adopt_prompt "$SID_ADOPT_PROMPT" "$ADOPT_NEW_NATIVE" "$ADOPT_PROJECT")"
 if [ "$ADOPT_PROMPT_RC" -eq 0 ] \
+  && printf '%s' "$ADOPT_PROMPT_OUT" | updated_main_context "$SID_ADOPT_PROMPT" UserPromptSubmit \
   && printf '%s' "$ADOPT_PROMPT_OUT" | grep -qF '"hookEventName":"UserPromptSubmit"' \
   && printf '%s' "$ADOPT_PROMPT_OUT" | grep -qF 're-bound this chat from Zensu 0.6.0 to the installed Zensu 0.6.1' \
   && same_canonical_path "$(record_field "$(adopt_record "$SID_ADOPT_PROMPT")" plugin_root)" "$ADOPT_NEW_NATIVE" \
@@ -1265,6 +1283,27 @@ if ! printf '%s' "$ADOPT_STOP_OUT" | grep -qF '"decision":"block"' \
   check "the Stop enforcer re-binds an open session after a text-only turn instead of blocking" PASS
 else
   check "the Stop enforcer re-binds an open session after a text-only turn instead of blocking" FAIL
+fi
+
+ADOPT_RESTORE_FILE="$(adopt_state_file "$SID_ADOPT_RESTORE")"
+mv "$ADOPT_RESTORE_FILE" "$ADOPT_RESTORE_FILE.backup"
+adopt_gate "$SID_ADOPT_RESTORE" "$ADOPT_NEW_NATIVE" "$ADOPT_PROJECT" >/dev/null
+for sid in "$SID_ADOPT_GATE" "$SID_ADOPT_RACE" "$SID_ADOPT_STOP" "$SID_ADOPT_RESTORE"; do
+  if [ -z "$(payload UserPromptSubmit "$sid" "$ADOPT_PROJECT" worker default | adopt_hook user-prompt-session-control.sh)" ] \
+    && adopt_prompt "$sid" "$ADOPT_NEW_NATIVE" "$ADOPT_PROJECT" | updated_main_context "$sid" UserPromptSubmit \
+    && [ -z "$(adopt_prompt "$sid" "$ADOPT_NEW_NATIVE" "$ADOPT_PROJECT")" ]; then
+    check "a quiet update supplies the next main prompt with the new context exactly once ($sid)" PASS
+  else
+    check "a quiet update supplies the next main prompt with the new context exactly once ($sid)" FAIL
+  fi
+done
+
+if payload SessionStart "$SID_ADOPT_EDIT" "$ADOPT_PROJECT" | adopt_hook session-start-session-control.sh \
+    | updated_main_context "$SID_ADOPT_EDIT" SessionStart \
+  && [ -z "$(adopt_prompt "$SID_ADOPT_EDIT" "$ADOPT_NEW_NATIVE" "$ADOPT_PROJECT")" ]; then
+  check "resuming after a quiet update consumes the pending context before the next prompt" PASS
+else
+  check "resuming after a quiet update consumes the pending context before the next prompt" FAIL
 fi
 
 RA_HOME="$TMP/reanchor-home"
@@ -2053,6 +2092,8 @@ if printf '%s' "$RA_STALE_EDIT" | grep -qF '"permissionDecision":"deny"' \
   && printf '%s' "$RA_STALE_STOP" | grep -qF 'by sending the message `zensu reanchor` on its own' \
   && ! printf '%s' "$RA_STALE_STOP" | grep -qF 'open /hooks' \
   && printf '%s' "$RA_STALE_OUT" | grep -qF 'also re-bound the chat from Zensu 0.7.0 to the installed Zensu 0.7.1' \
+  && printf '%s' "$RA_STALE_OUT" | updated_main_context "$SID_RA_STALE" UserPromptSubmit "$(ra_record "$SID_RA_STALE")" \
+  && [ -z "$(ra_prompt "$SID_RA_STALE" "$RA_TREES/spot" 'continue' "$RA_STALE_NEW_NATIVE")" ] \
   && same_canonical_path "$(record_field "$(ra_record "$SID_RA_STALE")" project_root)" "$RA_TREES/spot"; then
   check "with the bound installation removed, the edit gate and the Stop enforcer of a moved chat name the re-anchor message, which then re-anchors and re-binds it" PASS
 else

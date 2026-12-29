@@ -203,8 +203,24 @@ function recoveryHint(file) {
   return `Stage the original document from this chat's trusted backup at ${JSON.stringify(file + '.backup')}. Zensu restores it automatically on the next main-thread hook. If no usable backup exists, sending \`zensu recover-session --start-fresh\` as the entire message confirms that the previous workflow and any open review history are lost.`;
 }
 
-// Recovery may follow a failed resumed SessionStart. Supply the same validated
-// main-thread context a successful start would have supplied.
+// A tool or Stop hook can adopt an update before the next main prompt. Keep
+// only a signal in the private control store. Never read context from it.
+function pendingContextFile(context, sessionId) {
+  const digest = context.runtime_digest.slice('sha256:'.length);
+  return path.join(context.plugin_data, `.${core.sessionKey(sessionId)}.${digest}.pending-context`);
+}
+
+function claimPendingContext(context, sessionId) {
+  try {
+    fs.unlinkSync(pendingContextFile(context, sessionId));
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+// Updates and recovery supply the same validated context as SessionStart.
 function renderMainContext(context, sessionId) {
   return [
     core.renderMainContext(context),
@@ -232,16 +248,19 @@ function adoptForHook(options, requestedMode) {
     pluginData: verdict.controlRoot,
     supersedeInstallation: true,
     expectedPluginRoot: verdict.expectedPluginRoot,
-    prepareExisting() {
-      if (!recovering) return core.readWorkflowState(state);
+    prepareExisting(next, previous) {
       try {
-        recovery = core.recoverWorkflowState({ ...state, mode: recoveryMode });
+        if (recovering) recovery = core.recoverWorkflowState({ ...state, mode: recoveryMode });
+        else core.readWorkflowState(state);
       } catch (error) {
-        if (recoveryMode === 'restore') {
+        if (recovering && recoveryMode === 'restore') {
           error.restoreHint = `Zensu could not restore this chat's workflow (${error.message}). Check the original at ${JSON.stringify(verdict.file + '.backup')}. Zensu retries automatically.`;
         }
         throw error;
       }
+      // Still under the record lock. A concurrent hook that finds the
+      // installation already current must not queue a second delivery.
+      if (previous) core.atomicWriteJson(pendingContextFile(next, options.sessionId), true);
     },
   });
   const context = core.readContext({ recordsDir: verdict.recordsDir, sessionId: options.sessionId, expectedHost: 'codex' });
@@ -313,6 +332,7 @@ module.exports = {
   installationVerdict,
   adoptableRecord,
   adoptForHook,
+  claimPendingContext,
   adoptionNotice,
   refusalText,
   recoveryHint,
