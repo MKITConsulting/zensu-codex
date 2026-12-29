@@ -86,6 +86,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.13.3] - 2026-12-29
+
+### Fixed
+
+- **codex**: Refresh the Zensu context in open chats after an update (#139)
+
 ## [0.13.2] - 2026-12-28
 
 ### Changed
