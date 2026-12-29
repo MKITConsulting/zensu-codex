@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const core = require('./session-control-core-v1.js');
 const principals = require('./codex-principal-v1.js');
-const { adoptableRecord, adoptionNotice, recoveryHint, renderMainContext } = require('./codex-session-adopt-v1.js');
+const { adoptableRecord, adoptionNotice, claimPendingContext, recoveryHint, renderMainContext } = require('./codex-session-adopt-v1.js');
 
 const MAX_PAYLOAD_BYTES = 1024 * 1024;
 
@@ -227,6 +227,7 @@ function main() {
   let additionalContext;
   if (payload.hook_event_name === 'SessionStart') {
     additionalContext = renderMainContext(context, payload.session_id);
+    claimPendingContext(context, payload.session_id);
     if (recovery) additionalContext += `\n${adoptionNotice({ recovery })}`;
   } else {
     const principal = principals.classifySubagent(payload.agent_type);

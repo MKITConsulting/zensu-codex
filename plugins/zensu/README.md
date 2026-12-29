@@ -212,6 +212,13 @@ verifies the approvals in a fresh Codex process. Disabled, managed and
 already trusted hooks stay unchanged, as do hooks from other plugins.
 Future updates receive no automatic approval.
 
+If a shared Codex server is running for this profile, the CLI asks it to
+reload the verified approvals. On your next message in each chat that
+already has a Zensu session, the plugin supplies the updated session context
+once. This also works when a tool or Stop hook picked up the update first.
+The CLI never sends messages, opens chats or starts a background service.
+If it cannot confirm the reload, fully close and resume the affected chat.
+
 ```bash
 # Inspect all changes without an approval prompt
 zensu codex trust --preview --diff
@@ -549,8 +556,10 @@ so inherited root variables cannot redirect them to another checkout.
   Hook approval is independent of Zensu CLI login.
 - **Zensu stops working after a plugin update** — on Codex 0.166.0 every
   update marks all Zensu hooks `modified`. Review them again with
-  `zensu codex trust` or `/hooks`. Send a new message to re-bind the open
-  chat to the updated plugin. If it does not recover, reopen the chat.
+  `zensu codex trust` or `/hooks`. A new message refreshes the chat after
+  its server reloads the approvals. To retry the reload, run the interactive
+  command again. If the chat still uses the old version, fully close it
+  and resume it.
   If it missed its initial `SessionStart` context, start a new chat.
   For a missing workflow document, follow the recovery instructions below.
 - **The workflow document disappeared after a worktree was recreated.** Open the

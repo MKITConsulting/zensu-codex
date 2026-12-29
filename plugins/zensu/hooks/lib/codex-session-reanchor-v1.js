@@ -248,10 +248,12 @@ function reanchorForHook(options) {
   const target = appendReanchorHistory(locked.target, options.sessionId, entry, false);
   const previous = appendReanchorHistory(locked.recordedRoot, options.sessionId, entry, options.discardOpenWork === true);
   const context = adoption.servedContext(locked.recordsDir, options.sessionId);
+  const verified = Boolean(context) && context.project_root === locked.target && context.plugin_root === locked.pluginRoot;
   return {
     reanchorable: true,
     reanchored: true,
-    verified: Boolean(context) && context.project_root === locked.target && context.plugin_root === locked.pluginRoot,
+    verified,
+    context: verified ? context : null,
     previousRoot: locked.recordedRoot,
     projectRoot: locked.target,
     supersededFile: swapped.supersededFile,
@@ -319,9 +321,14 @@ function movedNotice(options, anchoredRoot) {
 
 function promptNotice(options, recoveryMode) {
   const verdict = adoption.adoptForHook(options, recoveryMode);
-  if ((recoveryMode || verdict.recovery) && verdict.context && (verdict.adopted || verdict.reason === REFUSALS.ALREADY_SERVED)) {
-    const notice = adoption.adoptionNotice(verdict) || 'This chat already has a valid workflow document.';
-    return `${notice}\n${adoption.renderMainContext(verdict.context, options.sessionId)}`;
+  if (verdict.context && (verdict.adopted || verdict.reason === REFUSALS.ALREADY_SERVED)) {
+    const updated = adoption.claimPendingContext(verdict.context, options.sessionId);
+    if (updated || recoveryMode || verdict.recovery) {
+      const notice = adoption.adoptionNotice(verdict) || (updated
+        ? 'Zensu refreshed this chat after a plugin update.'
+        : 'This chat already has a valid workflow document.');
+      return `${notice}\n${adoption.renderMainContext(verdict.context, options.sessionId)}`;
+    }
   }
   if (verdict.reason === REFUSALS.ALREADY_SERVED) {
     return movedNotice(options, verdict.context.project_root);
@@ -335,6 +342,12 @@ function promptNotice(options, recoveryMode) {
 
 function directiveNotice(options) {
   const outcome = reanchorForHook(options);
+  if (outcome.reanchored && outcome.context) {
+    const pending = adoption.claimPendingContext(outcome.context, options.sessionId);
+    if (pending || outcome.installation.rebind) {
+      return `${reanchorNotice(outcome)}\n${adoption.renderMainContext(outcome.context, options.sessionId)}`;
+    }
+  }
   if (outcome.reason !== REANCHOR_REFUSALS.ALREADY_ANCHORED) return reanchorNotice(outcome);
   return [reanchorNotice(outcome), promptNotice(options)].filter(Boolean).join(' ');
 }
