@@ -87,6 +87,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.13.4] - 2026-12-30
+
+### Fixed
+
+- **codex**: Restore missing workflow primers when chats resume (#141)
+
 ## [0.13.3] - 2026-12-29
 
 ### Fixed
