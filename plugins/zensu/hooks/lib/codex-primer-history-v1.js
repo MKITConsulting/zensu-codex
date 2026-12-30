@@ -34,15 +34,20 @@ function* lines(fd, size) {
   if (prefix) yield prefix + decoder.end();
 }
 
+// UserPromptSubmit has a single additionalContext string. Keep the complete
+// primer first and separate the existing reminder from it unambiguously.
+const reminderBoundary = '\n\n[zensu-workflow-reminder]\n';
+
 function hasPrimer(file, sessionId, primers) {
-  if (typeof file !== 'string' || !path.isAbsolute(file) || !sessionId) return false;
+  if (typeof file !== 'string' || !path.isAbsolute(file) || typeof sessionId !== 'string' || !sessionId) return;
   const isPrimer = message => message?.type === 'message' && message.role === 'developer'
     && Array.isArray(message.content) && message.content.some(part =>
-      part?.type === 'input_text' && primers.has(part.text));
+      part?.type === 'input_text' && typeof part.text === 'string'
+      && primers.has(part.text.split(reminderBoundary, 1)[0]));
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) return false;
+    if (!stat.isFile()) return;
     let verified = false;
     let present = false;
     for (const line of lines(fd, stat.size)) {
@@ -54,7 +59,7 @@ function hasPrimer(file, sessionId, primers) {
         continue;
       }
       if (item?.type === 'session_meta') {
-        if (item.payload?.id !== sessionId) return false;
+        if (item.payload?.id !== sessionId) return;
         verified = true;
       } else if (verified && item?.type === 'compacted') {
         // Codex resumes from the replacement history plus subsequent items.
@@ -64,9 +69,17 @@ function hasPrimer(file, sessionId, primers) {
         present = true;
       }
     }
-    return present;
+    if (verified) return present;
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+function primerPresent(event, primer) {
+  try {
+    return hasPrimer(event.transcript_path, event.session_id, new Set([primer(false), primer(true)]));
+  } catch {
+    return undefined;
   }
 }
 
@@ -74,14 +87,15 @@ function shouldPrime(input, primer) {
   let event;
   try { event = JSON.parse(input); } catch { return false; }
   if (event?.source === 'compact') return false;
-  if (event?.source !== 'resume') return true;
-  // Session Control and saved choices can exist even if the primer never ran.
-  // Prefer supplying the instructions when Codex cannot furnish a transcript.
-  try {
-    return !hasPrimer(event.transcript_path, event.session_id, new Set([primer(false), primer(true)]));
-  } catch {
-    return true;
-  }
+  // On resume, prefer supplying the instructions if history is unavailable.
+  return event?.source !== 'resume' || !primerPresent(event, primer);
 }
 
-module.exports = { shouldPrime };
+function withMissingPrimer(event, primer, strict, reminder) {
+  // Unlike resume this runs on every prompt. Require confirmed absence, so
+  // an unreadable or unrelated rollout cannot cause repeated delivery.
+  if (primerPresent(event, primer) !== false) return reminder;
+  return reminder ? primer(strict) + reminderBoundary + reminder : primer(strict);
+}
+
+module.exports = { shouldPrime, withMissingPrimer };

@@ -217,7 +217,8 @@ reload the verified approvals. On your next message in each chat that
 already has a Zensu session, the plugin supplies the updated session context
 once. This also works when a tool or Stop hook picked up the update first.
 The CLI never sends messages, opens chats or starts a background service.
-If it cannot confirm the reload, fully close and resume the affected chat.
+If Desktop uses a separate server, turn Zensu off and back on in Plugins
+between tasks to reload its hooks.
 
 ```bash
 # Inspect all changes without an approval prompt
@@ -249,16 +250,19 @@ witness, Stop backstop and session banner stay inactive. Use
 - On Codex 0.157.1, 0.163.0 and 0.166.0, `codex exec` and the app server
   silently skip untrusted hooks. Check approval before unattended runs.
 
-After approval, send a new message to let an open chat re-bind its Session
-Control record to the updated plugin. If it does not recover, reopen the
-chat. If a chat missed its initial `SessionStart` context, start a fresh
-chat after approval.
+Once Codex has loaded the approved hooks, send a message in each open chat.
+The next ordinary message restores a missing workflow primer and lets a
+registered chat re-bind its Session Control record to the updated plugin.
+A chat that missed Session Control at startup may still need to be reopened
+to register it.
 
-On the first message after a resume, Zensu checks the transcript Codex supplies
-for the full workflow primer in a developer message. After compaction, only
-the replacement history and later messages count. Zensu restores a missing
-primer without repeating the banner or changing your saved workflow choice.
-If Zensu cannot verify the history, the primer may appear again.
+Zensu checks the transcript for the full primer in a developer message.
+After compaction, only the replacement history and later messages count.
+A primer supplied on startup, resume or a previous prompt counts equally.
+Recovery preserves the saved workflow choice and does not repeat the banner.
+If the transcript is unavailable or belongs to another chat, the prompt hook
+skips recovery and checks again on the next message. On resume, Zensu still
+supplies the primer when it cannot verify the history.
 
 > **Heads-up on hooks (0.144.1):** plugin-bundled hooks execute only when the
 > `plugin_hooks` feature is enabled (step 4) and the installed hook bytes are
@@ -409,7 +413,7 @@ closed rather than exposing an opt-out flag.
 | `UserPromptSubmit` | `user-prompt-context-auto-load.sh` | Loads the tracked context package for one explicit feature key in a main user prompt; without one, it searches candidate features for the task prose (see [automatic context](https://github.com/MKITConsulting/zensu-codex/blob/main/plugins/zensu/docs/automatic-context.md)). It stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). Disable with `hooks.contextAutoLoad: false`. |
 | `UserPromptSubmit` | `user-prompt-context-nudge.sh` | Suggests `/compact` when context occupancy crosses a threshold. |
 | `UserPromptSubmit` | `user-prompt-intent-router.sh` | On a product/planning keyword, nudges the main thread to run project-context triage and choose the appropriate `$zensu-*` skill. It stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). |
-| `UserPromptSubmit` | `user-prompt-tdd-reminder.sh` | Codex completes read-only research and answers research questions first. Before the first code edit it requests any missing session choice with a two-option form and waits for an explicit answer. The choice survives later tasks, compaction and resume in this chat. A new chat starts with no choice. Codex has no plan-approval event. The hook stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). |
+| `UserPromptSubmit` | `user-prompt-tdd-reminder.sh` | Restores a missing workflow primer in an open chat. Codex completes read-only research and answers research questions first. Before the first code edit it requests any missing session choice with a two-option form and waits for an explicit answer. The choice survives later tasks, compaction and resume in this chat. A new chat starts with no choice. Codex has no plan-approval event. The hook stays silent for the user's `zensu reanchor` message (see `user-prompt-session-control.sh`). |
 | `UserPromptSubmit` | `user-prompt-session-control.sh` | Re-binds an open chat after a plugin update. Codex fires no `SessionStart` for an open thread, so once the hooks are trusted again, the main thread's next prompt re-binds the record's installation fields to the executing copy. Like a resumed `SessionStart` it keeps every identity field, the project included; unlike it, it re-binds only to a copy of the same plugin next to the bound one and never to an older version, and it checks the workflow document before changing the binding. A missing document is restored automatically from a validated backup as described in Troubleshooting. Unreadable or unsafe state stays blocked. It reports the result and gives the applicable recovery action on refusal. It also re-anchors a chat whose working directory moved, for example after the Codex desktop app attached a new worktree to it: every prompt from the moved directory says so, and only the user's own message `zensu reanchor` moves the record's project root there, as long as the sandbox keeps the model's shell from writing `~/.zensu/session-control`. It moves only into a registered, non-prunable worktree of the same repository (the same git common dir), at the same place in it as the old root in its own, and never into a worktree that contains the old root or another worktree. It changes the project root and nothing else, keeps the previous record beside the new one, starts a fresh workflow state in the new worktree when it has none and keeps a usable one, and refuses while the old root holds open work unless the user sends `zensu reanchor --discard-open-work`, which closes that work. When git is missing, does not answer within two seconds, or is too old for `rev-parse --path-format` or `worktree list -z`, it refuses with that reason and changes nothing; the same message retries the move once git answers. After a plugin update it re-binds the installation in the same step. Payloads with agent fields are ignored. |
 | `UserPromptSubmit` | `user-prompt-zen-mode.sh` | While zen-mode is on for the session, injects the low-noise answer contract on every main-thread prompt, closed by a `ZENSU CHAIN ANCHOR` field. The anchor comes only from the session's workflow state, read through the Session Control record: `Zensu: ▶implement ·review ·self-review` while implementing, `Zensu: ✓implement ▶review ·self-review` during review (both without `·self-review` when `hooks.selfReview` is `false`), and `none` without an armed chain, once the review has converged or the chain is closed, and on any read fault. An off phrase (`zen off`, `zen-mode off`, `turn off zen`, `stop zen`, or `normal mode` as the whole prompt) records the choice and switches the mode off. Payloads with agent fields are ignored. It is appended as its own group, so it reads `untrusted` in `/hooks` until you trust it. |
 
@@ -511,9 +515,9 @@ means "enabled". Copy `config.example.json` to start.
 | `hooks.combinedSummary` | `true` | Render the 3-section chain-end summary. |
 | `hooks.selfReview` | `true` | Terminal `$zensu-self-review` stage owns the chain terminus. |
 | `hooks.pulseSession` | `true` | SessionStart HEAD/branch readiness line. |
-| `hooks.sessionBanner` | `true` | Shows the banner and supplies the workflow primer on fresh starts. Also enables primer recovery on resume. |
+| `hooks.sessionBanner` | `true` | Shows the banner and supplies the workflow primer on fresh starts. Also enables primer recovery on resume and on ordinary prompts in open chats. |
 | `hooks.intentRouter` | `true` | UserPromptSubmit nudge toward the product-planning triage on a Zensu keyword. |
-| `hooks.tddReminder` | `true` | Applies the session workflow choice before code edits and asks when it is unset. |
+| `hooks.tddReminder` | `true` | Applies the session workflow choice before code edits and asks when it is unset. Primer recovery follows `hooks.sessionBanner` independently. |
 | `hooks.zenMode` | `true` | Runs the zen-mode UserPromptSubmit hook. `false` stops the per-prompt contract; recorded choices stay on disk. |
 | `hooks.zenModeDefault` | `true` | What a session without a recorded zen-mode choice resolves to. `false` makes the mode opt-in through the `zen-mode` skill's `--on` verb. |
 | `context.compactionNudge` | `true` | `/compact` nudge on/off. |
@@ -564,9 +568,10 @@ so inherited root variables cannot redirect them to another checkout.
   update marks all Zensu hooks `modified`. Review them again with
   `zensu codex trust` or `/hooks`. A new message refreshes the chat after
   its server reloads the approvals. To retry the reload, run the interactive
-  command again. If the chat still uses the old version, fully close it
-  and resume it.
-  If it missed its initial `SessionStart` context, start a new chat.
+  command again. In Desktop, turn Zensu off and back on in Plugins between
+  tasks if the chat still uses the old version. The next ordinary message
+  restores a missing workflow primer. If Session Control is also missing,
+  resume the chat or start a new one to register it.
   For a missing workflow document, follow the recovery instructions below.
 - **The workflow document disappeared after a worktree was recreated.** Open the
   affected chat in its recorded directory. Zensu automatically restores a
