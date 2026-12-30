@@ -254,6 +254,12 @@ Control record to the updated plugin. If it does not recover, reopen the
 chat. If a chat missed its initial `SessionStart` context, start a fresh
 chat after approval.
 
+On the first message after a resume, Zensu checks the transcript Codex supplies
+for the full workflow primer in a developer message. After compaction, only
+the replacement history and later messages count. Zensu restores a missing
+primer without repeating the banner or changing your saved workflow choice.
+If Zensu cannot verify the history, the primer may appear again.
+
 > **Heads-up on hooks (0.144.1):** plugin-bundled hooks execute only when the
 > `plugin_hooks` feature is enabled (step 4) and the installed hook bytes are
 > trusted. Skills, subagents, and the `zensu` CLI do **not** depend on hook trust.
@@ -391,7 +397,7 @@ closed rather than exposing an opt-out flag.
 | `SubagentStart` | `session-start-session-control.sh` | Reuses the parent session record and requires its plugin root to equal the currently executing plugin copy. Exact reviewer profiles receive packet-only `reviewer-readonly-v1`; every other subagent, including built-ins and `zensu-plm`, receives neutral `host-profile-v1` with no selector or root disclosure. Only a true top-level payload without agent fields receives `main-v1`. |
 | `SessionStart` | `session-start-pulse.sh` | Prints a HEAD/branch readiness line. |
 | `SessionStart` | `session-start-banner.sh` | User-facing "Zensu PLM active" banner (fresh starts only). |
-| `SessionStart` | `session-start-primer.sh` | Allows research and planning before checking the workflow choice at the first code edit. |
+| `SessionStart` | `session-start-primer.sh` | Supplies the workflow primer on fresh starts and restores it on resume if missing. The primer allows research and planning before checking the workflow choice at the first code edit. |
 | `SessionStart` | `session-start-ai-work.sh` | Instructs the agent to capture an already agreed implementation goal using personal CLI OAuth, also during direct implementation. Session startup alone creates no work. |
 | `PreToolUse` (`*`) | `pre-reviewer-capability-gate.sh` | Revalidates the bound Session Control context and mandatory baseline state on every tool call; when a plugin update replaced the bound installation, a main-thread call first re-binds it under the rules of `user-prompt-session-control.sh`. It names the `/hooks` re-trust remedy when revalidation fails, and the `zensu reanchor` message when the call runs outside the bound project root. Packet-only reviewers receive no tools, and from `--tdd-complete` until `--chain-done` no subagent does, whatever its `agent_type`; a chain left open keeps that deny until `$zensu-self-review` closes it or the user drops it with `--tdd-reset`. Outside that review window every other subagent is neutral: shell, agent, skill, MCP/control, Session Control, workflow-state, out-of-project, and unknown tools fail closed; only explicit project-bound file tools are eligible. A main-thread spawn is denied when the `.codex` files of the project, or of any directory above it, define the role it binds: a Zensu reviewer role at any time, and any role, `default` included, during the review window; when those files cannot be read or examined, the spawn is denied too. The check reads in each of these directories the root `name` field of every `.toml` file under `.codex/agents/` and the `agents.<role>` keys of `.codex/config.toml`, and skips a `.codex` that is the Codex home itself, whose roles are the installed ones; other role sources are open gaps listed in [docs/codex-port.md](https://github.com/MKITConsulting/zensu-codex/blob/main/docs/codex-port.md). A gate that exits before it decides denies the call. Ambient identity markers are ignored. |
 | `PreToolUse` (`apply_patch`/`Edit`/`Write`/`MultiEdit`) | `pre-edit-tdd-reminder.sh` | Blocks implementation edits while the session awaits a workflow choice. Once the workflow starts, strict mode (`hooks.tddImplementation=true`) denies production edits until a failing test exists. Vanilla mode passes edits through while protecting `.zensu/state/`. After a plugin update the hook first re-binds a stale record for a main-thread edit, under the rules of `user-prompt-session-control.sh`. |
@@ -505,7 +511,7 @@ means "enabled". Copy `config.example.json` to start.
 | `hooks.combinedSummary` | `true` | Render the 3-section chain-end summary. |
 | `hooks.selfReview` | `true` | Terminal `$zensu-self-review` stage owns the chain terminus. |
 | `hooks.pulseSession` | `true` | SessionStart HEAD/branch readiness line. |
-| `hooks.sessionBanner` | `true` | User banner + model primer on fresh starts. |
+| `hooks.sessionBanner` | `true` | Shows the banner and supplies the workflow primer on fresh starts. Also enables primer recovery on resume. |
 | `hooks.intentRouter` | `true` | UserPromptSubmit nudge toward the product-planning triage on a Zensu keyword. |
 | `hooks.tddReminder` | `true` | Applies the session workflow choice before code edits and asks when it is unset. |
 | `hooks.zenMode` | `true` | Runs the zen-mode UserPromptSubmit hook. `false` stops the per-prompt contract; recorded choices stay on disk. |

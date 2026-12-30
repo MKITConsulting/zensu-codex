@@ -106,6 +106,10 @@ function reminder(payload, strict) {
 
 function main(args) {
   if (args[0] === '--primer') {
+    if (args[2] === '--hook') {
+      const { shouldPrime } = require('./codex-primer-history-v1.js');
+      if (!shouldPrime(fs.readFileSync(0, 'utf8'), primer)) return;
+    }
     console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: primer(args[1] === 'strict') } }));
     return;
   }
