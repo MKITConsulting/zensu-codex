@@ -120,7 +120,14 @@ function main(args) {
     } catch {
       return; // A missing or malformed native event supplies no user request.
     }
-    const message = reminder(payload, args[1] === 'strict');
+    const strict = args[1] === 'strict';
+    const eligibleReminder = reminder(payload, strict);
+    if (!eligibleReminder) return;
+    let message = args.includes('--no-reminder') ? undefined : eligibleReminder;
+    if (args.includes('--check-primer') && payload.hook_event_name === 'UserPromptSubmit') {
+      const { withMissingPrimer } = require('./codex-primer-history-v1.js');
+      message = withMissingPrimer(payload, primer, strict, message);
+    }
     if (message) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: message } }));
     return;
   }

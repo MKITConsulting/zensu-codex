@@ -116,6 +116,75 @@ test('resume only trusts a primer in the current session and its latest replacem
   assert.equal(resume(meta, original, compact(), original), undefined);
 });
 
+test('open chats receive the complete missing primer on the next prompt only', t => {
+  const f = fixture(t);
+  const s = f.session('open');
+  const transcript_path = path.join(f.root, 'open.jsonl');
+  const append = (type, payload) => fs.appendFileSync(transcript_path, JSON.stringify({ type, payload }) + '\n');
+  const message = (role, text) => ({ type: 'message', role, content: [{ type: 'input_text', text }] });
+  const prompt = () => s.prompt('Continue.', { transcript_path });
+  const primer = s.primer('startup').additionalContext;
+  s.choice('--direct');
+  const before = s.state();
+  append('session_meta', { id: 'open' });
+  append('response_item', message('user', primer));
+  append('response_item', message('developer', primer.slice(0, -1)));
+  append('response_item', { type: 'function_call_output', output: primer });
+  const original = fs.readFileSync(transcript_path);
+  const first = prompt();
+  assert.equal(first.split(primer).length, 2);
+  assert.match(first, /Saved session choice: direct/);
+  assert.deepEqual(fs.readFileSync(transcript_path), original);
+  // Only a developer message recorded by Codex confirms delivery.
+  const delivered = message('developer', first);
+  append('response_item', delivered);
+  assert.equal(prompt(), s.prompt('Continue.'));
+  assert.equal(s.primer('resume', transcript_path), undefined);
+  append('compacted', { replacement_history: [delivered] });
+  assert.equal(prompt(), s.prompt('Continue.'));
+  append('compacted', { replacement_history: [message('user', first)] });
+  assert.equal(prompt(), first);
+  append('response_item', message('developer', primer));
+  assert.equal(prompt(), s.prompt('Continue.'));
+  assert.equal(s.choice('--status'), 'direct');
+  assert.deepEqual(s.state(), before);
+});
+
+test('prompt catch-up respects both switches, main chat boundaries and transcript identity', t => {
+  const f = fixture(t);
+  const s = f.session('active');
+  const config = path.join(f.root, 'config.json');
+  const transcript_path = path.join(f.root, 'active.jsonl');
+  const prompt = extra => s.prompt('Continue.', { transcript_path, ...extra });
+  const write = id => fs.writeFileSync(transcript_path, JSON.stringify({ type: 'session_meta', payload: { id } }) + '\n');
+  const settings = hooks => fs.writeFileSync(config, JSON.stringify({ hooks }));
+  settings({});
+  const primer = s.primer('startup').additionalContext;
+  const normal = s.prompt('Continue.');
+  assert.match(primer, /vanilla implementation/);
+  assert.equal(prompt(), normal);
+  assert.equal(prompt({ transcript_path: f.root }), normal);
+  write('another');
+  assert.equal(prompt(), normal);
+  write('active');
+  assert.equal(prompt({ agent_id: 'other' }), undefined);
+  assert.equal(prompt({ agent_type: 'explorer' }), undefined);
+  for (const prompt of [' ', 'zensu reanchor', 'zensu recover-session --restore']) {
+    assert.equal(s.prompt(prompt, { transcript_path }), undefined);
+  }
+  settings({ sessionBanner: false });
+  assert.equal(prompt(), normal);
+  settings({ tddReminder: false });
+  assert.equal(prompt(), primer);
+  settings({ tddReminder: false, sessionBanner: false });
+  assert.equal(prompt(), undefined);
+  settings({});
+  const other = f.session('other');
+  assert.equal(other.prompt('Continue.', { transcript_path }), other.prompt('Continue.'));
+  assert.equal(prompt().split(primer).length, 2);
+  assert.equal(s.choice('--status'), 'unset');
+});
+
 test('ask once, persist either answer, switch in place, keep different chats independent', t => {
   const f = fixture(t);
   const first = f.session('first');
