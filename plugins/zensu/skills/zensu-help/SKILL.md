@@ -70,7 +70,7 @@ Before answering questions in the right column, `Read` the source file in the le
 | TDD FSM details, phase transitions, gate logic, logging | `docs/tdd-manager-workflow.md` + `README.md` § The TDD engine |
 | Documentation: doc types, how to write code-grounded feature/wiki docs | `docs/documentation-guide.md` |
 | Hook scripts (what each does, when it fires) | `README.md` § Lifecycle hooks + `hooks/<script>.sh` source |
-| Review plugin changes and approve pending Zensu hooks together | `README.md` § Review a Zensu plugin update. The user runs `zensu codex trust` (Zensu CLI v0.25.0 or later) and decides in their terminal. Offer `codex /hooks` for individual review. Never confirm on their behalf. |
+| Review plugin changes and approve pending Zensu hooks together | `README.md` § Review a Zensu plugin update. With Zensu CLI v0.28.0 or later, the user runs `zensu codex trust`, reviews the changes and clicks **Trust all** under **Hooks** on the **Zensu plugin page** in Codex Desktop. The general chat prompt can include other plugins. Without Desktop, use `zensu codex trust --terminal`. Offer `codex /hooks` for individual review. Never confirm on their behalf. |
 | Data flow, what's transmitted, retention, self-hosting | `README.md` § Authentication + `skills/pulse/SKILL.md` |
 | Pulse session lifecycle, idempotency, privacy guarantees | `skills/pulse/SKILL.md` |
 | zen-mode: the low-noise answer contract, the `ZENSU CHAIN ANCHOR` line, `zen off` / `--on` / `--off`, `hooks.zenMode` / `hooks.zenModeDefault` | `skills/zen-mode/SKILL.md` + `hooks/lib/zen-mode-v1.js` |

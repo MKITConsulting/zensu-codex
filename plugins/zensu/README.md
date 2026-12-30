@@ -143,8 +143,8 @@ flowchart TD
 - **Zensu CLI 0.22.0 or later** (`zensu --version`) on `PATH` — the plugin drives
   Zensu through it, and automatic work capture names that minimum when the CLI is
   missing or too old. Install: `curl -fsSL https://zensu.dev/install.sh | sh`, then
-  `zensu auth login`. The optional [hook review command](#review-a-zensu-plugin-update)
-  requires **Zensu CLI v0.25.0 or later**. Run `zensu update` if needed.
+  `zensu auth login`. The [one-click Desktop approval](#review-a-zensu-plugin-update)
+  requires **Zensu CLI v0.28.0 or later**. Run `zensu update` if needed.
 - **Codex CLI 0.144.1** (`codex --version`) is the validated and eval-pinned
   host version for the current plugin/session-control contract.
 - **Node.js 20+** (the production Session Control hooks use Node for validated
@@ -174,65 +174,65 @@ codex --enable plugin_hooks
 
 The plugin manifest registers the 14 skills and the lifecycle hooks
 (`hooks/hooks.json`). Run [`zensu codex trust`](#review-a-zensu-plugin-update)
-in a terminal to review and approve the hooks, then open a new Codex chat.
-If you prefer to approve hooks individually, run `codex /hooks` and select
-the Zensu hooks. This also works with older Zensu CLI versions.
+in a terminal, review the changes and approve the hooks on the Zensu plugin
+page in Codex Desktop. After the first installation, open a new Codex chat.
 
 (Optional) To carry the Zensu conventions even with hooks disabled, append this
 repo's `AGENTS.zensu.md` to `~/.codex/AGENTS.md`.
 
 ### Review a Zensu plugin update
 
-After installing or updating `zensu@zensu` in Codex, run this in a terminal
-with [Zensu CLI v0.25.0 or later](https://github.com/MKITConsulting/zensu-cli/blob/v0.25.0/README.md#review-zensu-hooks-in-codex).
+After installing or updating `zensu@zensu`, run this in a terminal with
+[Zensu CLI v0.28.0 or later](https://github.com/MKITConsulting/zensu-cli/blob/v0.28.0/README.md#review-zensu-hooks-in-codex).
 
 ```bash
 zensu codex trust
 ```
 
-The CLI checks the installed plugin against its official GitHub release,
-then lists changed files and each Zensu hook's command and status. You need
-access to public GitHub releases and a `codex` executable on `PATH` that
-supports content-based hook approvals. No Zensu login, Git checkout or
-background service is required.
+1. **Review the changes in the terminal.** The CLI checks the installed
+   plugin against its official GitHub release. It lists changed files, hook
+   commands and the number of pending approvals. Add `--diff` to see the patch.
+2. **Check the Zensu plugin page in Codex Desktop.** The CLI opens it when
+   hooks need approval. Make sure the profile, plugin version and pending
+   count match what you reviewed. If anything differs, close the page and
+   check the installation before continuing.
+3. **Under Hooks on the Zensu page, click Trust all once.** This approves
+   only the pending Zensu hooks. Skip the general approval prompt in chat,
+   which can include other plugins. To decline, leave the button untouched.
 
 Hooks can run outside the sandbox. Approval applies across projects in this
-Codex home (`CODEX_HOME`, default `~/.codex`). Review the changes before
-confirming.
+Codex profile (`CODEX_HOME`, default `~/.codex`). Each update requires a
+fresh review. If no enabled hooks need approval, the CLI skips the page.
 
-| Input | Effect |
+Desktop saves your approvals and reloads its configuration for loaded chats.
+With Zensu for Codex v0.13.3 or later, chats already registered with Zensu
+can pick up the new context on your next message without restarting Codex.
+Opening the page alone grants no trust and does not reload chats.
+
+The CLI checks for saved approvals for up to two minutes. It verifies the
+release and saved hashes in a fresh Codex process. Ctrl+C stops the check.
+If it times out, run `zensu codex trust --preview` to check the result.
+
+#### Preview and other ways to approve
+
+| Command | When to use it |
 |---|---|
-| File number | Inspect the patch for one file. |
-| `diff` | Review all changes and return to the prompt. |
-| Enter | Cancel without granting trust. |
-| `trust` | Type this once to approve only the listed pending, enabled `zensu@zensu` hooks. |
+| `zensu codex trust --preview --diff` | Read the full comparison without opening Desktop or granting trust. |
+| `zensu codex trust --from 0.13.3` | If you skipped updates, replace `0.13.3` with the last version you reviewed. The default is the previous immutable release. |
+| `zensu codex trust --no-open` | Print the checked plugin link without launching Desktop or waiting for approval. |
+| `zensu codex trust --terminal` | Review and approve in the terminal. This is the default over SSH and on headless Linux. |
+| `codex /hooks` | Review Zensu hooks individually, including with older Zensu CLI versions. |
 
-The CLI rechecks the installation and hook selection before saving, then
-verifies the approvals in a fresh Codex process. Disabled, managed and
-already trusted hooks stay unchanged, as do hooks from other plugins.
-Future updates receive no automatic approval.
+In terminal mode, enter a file number for one patch or `diff` for all changes.
+Type `trust` once to approve only pending, enabled, unmanaged Zensu hooks,
+or press Enter to cancel. Use this mode if the CLI stops because Desktop
+would include a disabled or managed hook. Terminal approval can refresh a
+shared Codex server, but Desktop may use a separate server.
 
-If a shared Codex server is running for this profile, the CLI asks it to
-reload the verified approvals. On your next message in each chat that
-already has a Zensu session, the plugin supplies the updated session context
-once. This also works when a tool or Stop hook picked up the update first.
-The CLI never sends messages, opens chats or starts a background service.
-If Desktop uses a separate server, turn Zensu off and back on in Plugins
-between tasks to reload its hooks.
-
-```bash
-# Inspect all changes without an approval prompt
-zensu codex trust --preview --diff
-
-# If you skipped releases, compare with the last plugin version you reviewed
-zensu codex trust --from 0.13.0
-```
-
-By default, the CLI compares with the nearest earlier immutable release.
-Replace `0.13.0` with your previous version. Use `--preview` or `--json`
-to inspect changes without saving. Redirected input or output also selects
-preview mode. If verification fails, inspect the installation before
-approving any hooks.
+The command requires access to public GitHub releases and a `codex` executable
+on `PATH` that supports content-based hook approvals. No Zensu login, Git
+checkout or background service is required. `--json` and redirected input or
+output always select preview mode.
 
 ### When to review hooks again
 
@@ -565,13 +565,11 @@ so inherited root variables cannot redirect them to another checkout.
   Zensu hooks together, or `codex /hooks` to review them individually.
   Hook approval is independent of Zensu CLI login.
 - **Zensu stops working after a plugin update** — on Codex 0.166.0 every
-  update marks all Zensu hooks `modified`. Review them again with
-  `zensu codex trust` or `/hooks`. A new message refreshes the chat after
-  its server reloads the approvals. To retry the reload, run the interactive
-  command again. In Desktop, turn Zensu off and back on in Plugins between
-  tasks if the chat still uses the old version. The next ordinary message
-  restores a missing workflow primer. If Session Control is also missing,
-  resume the chat or start a new one to register it.
+  update marks all Zensu hooks `modified`. Run `zensu codex trust` and
+  [review the pending hooks](#review-a-zensu-plugin-update). If the CLI shows
+  zero pending hooks, it skips Desktop and leaves the approvals unchanged.
+  Send your next message in the affected chat. If it missed Session Control
+  at startup, resume the chat or start a new one to register it.
   For a missing workflow document, follow the recovery instructions below.
 - **The workflow document disappeared after a worktree was recreated.** Open the
   affected chat in its recorded directory. Zensu automatically restores a
