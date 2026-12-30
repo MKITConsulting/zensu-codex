@@ -539,8 +539,11 @@ for ss_hook in session-start-banner session-start-primer session-start-pulse; do
 done
 for ss_hook in session-start-banner session-start-primer; do
   expect "$ss_hook, payload-cwd project config selects the strict wording" STRICT "$(ss_kind "hooks/$ss_hook.sh" startup "$SS_STRICT")"
-  expect "$ss_hook, a resume payload stays silent" SILENT "$(ss_kind "hooks/$ss_hook.sh" resume "$SS_ON")"
+  expect "$ss_hook, a compact payload stays silent" SILENT "$(ss_kind "hooks/$ss_hook.sh" compact "$SS_ON")"
 done
+expect "banner stays silent on resume" SILENT "$(ss_kind hooks/session-start-banner.sh resume "$SS_ON")"
+expect "resume without history restores the strict primer" STRICT "$(ss_kind hooks/session-start-primer.sh resume "$SS_STRICT")"
+expect "primer opt-out applies on resume" SILENT "$(ss_kind hooks/session-start-primer.sh resume "$SS_OFF")"
 
 hdr "Vanilla mode — plan-approved directive (reference hook) + heredoc parity"
 PA_V="$(printf '%s' '{}' | hook_ctx hooks/plan-approved-delegate.sh "$CFG_VANILLA")"

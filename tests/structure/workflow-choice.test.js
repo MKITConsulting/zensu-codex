@@ -32,6 +32,7 @@ function fixture(t) {
     start('startup');
     return {
       start,
+      primer: (source, transcript_path) => hook('session-start-primer.sh', 'SessionStart', { source, transcript_path })?.hookSpecificOutput,
       marker: path.join(project, '.zensu/state', 'workflow-choice-' + localEnv.ZENSU_SESSION_KEY + '.json'),
       choice: arg => execFileSync(process.execPath, [helper, arg], { env: localEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(),
       prompt: (prompt, extra) => hook('user-prompt-tdd-reminder.sh', 'UserPromptSubmit', { prompt, ...extra })?.hookSpecificOutput.additionalContext,
@@ -44,6 +45,76 @@ function fixture(t) {
   }
   return { root, project, session };
 }
+
+test('resume restores a missing primer once and preserves the saved choice and workflow state', t => {
+  const f = fixture(t);
+  const s = f.session('older');
+  const transcript = path.join(f.root, 'rollout.jsonl');
+  const entry = (role, text) => JSON.stringify({
+    type: 'response_item', payload: { type: 'message', role, content: [{ type: 'input_text', text }] },
+  });
+  s.choice('--direct');
+  const before = s.state();
+  const expected = s.primer('startup');
+  assert.equal(expected.hookEventName, 'SessionStart');
+  assert.match(expected.additionalContext, /strict RED→GREEN TDD/);
+  fs.writeFileSync(transcript, [
+    JSON.stringify({ type: 'session_meta', payload: { id: 'older' } }),
+    entry('user', expected.additionalContext),
+    entry('assistant', expected.additionalContext),
+    entry('developer', expected.additionalContext.slice(0, 100)),
+    JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', output: expected.additionalContext } }),
+    '{malformed',
+    entry('user', 'x'.repeat(5 * 1024 * 1024)),
+    '',
+  ].join('\n'));
+  const original = fs.readFileSync(transcript);
+  assert.deepEqual(s.primer('resume', transcript), expected);
+  assert.deepEqual(fs.readFileSync(transcript), original);
+  fs.appendFileSync(transcript, entry('developer', expected.additionalContext) + '\n');
+  assert.equal(s.primer('resume', transcript), undefined);
+  assert.deepEqual(s.state(), before);
+  assert.equal(s.choice('--status'), 'direct');
+  assert.deepEqual(s.primer('clear', transcript), expected);
+  assert.equal(s.primer('compact', transcript), undefined);
+});
+
+test('resume uses the configured mode, honors opt-out and handles unavailable history', t => {
+  const f = fixture(t);
+  const s = f.session('legacy');
+  const config = path.join(f.root, 'config.json');
+  const transcript = path.join(f.root, 'rollout.jsonl');
+  fs.writeFileSync(config, '{"hooks":{"tddImplementation":false}}');
+  const expected = s.primer('startup');
+  assert.match(expected.additionalContext, /vanilla implementation mode/);
+  assert.deepEqual(s.primer('resume', null), expected);
+  assert.deepEqual(s.primer('resume', transcript), expected);
+  assert.deepEqual(s.primer('resume', f.root), expected);
+  fs.writeFileSync(config, '{"hooks":{"sessionBanner":false}}');
+  assert.equal(s.primer('resume', transcript), undefined);
+});
+
+test('resume only trusts a primer in the current session and its latest replacement history', t => {
+  const f = fixture(t);
+  const s = f.session('resumed');
+  const transcript = path.join(f.root, 'rollout.jsonl');
+  const expected = s.primer('startup');
+  const message = { type: 'message', role: 'developer', content: [{ type: 'input_text', text: expected.additionalContext }] };
+  const meta = { type: 'session_meta', payload: { id: 'resumed' } };
+  const original = { type: 'response_item', payload: message };
+  const compact = (...items) => ({ type: 'compacted', payload: { replacement_history: items } });
+  function resume(...records) {
+    fs.writeFileSync(transcript, records.map(r => JSON.stringify(r)).join('\n'));
+    return s.primer('resume', transcript);
+  }
+  assert.deepEqual(resume(original), expected);
+  assert.deepEqual(resume({ type: 'session_meta', payload: { id: 'other' } }, original), expected);
+  assert.deepEqual(resume(meta, original, compact({ ...message, role: 'user' })), expected);
+  assert.equal(resume(meta, compact(message)), undefined);
+  assert.deepEqual(resume(meta, compact(message), compact()), expected);
+  assert.deepEqual(resume(meta, original, compact({ type: 'compaction', encrypted_content: 'x'.repeat(5 * 1024 * 1024) })), expected);
+  assert.equal(resume(meta, original, compact(), original), undefined);
+});
 
 test('ask once, persist either answer, switch in place, keep different chats independent', t => {
   const f = fixture(t);
