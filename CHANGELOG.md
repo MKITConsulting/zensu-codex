@@ -90,6 +90,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.13.7] - 2026-12-31
+
+### Fixed
+
+- **zen-mode**: Suggest archiving only after verified session completion (#147)
+
 ## [0.13.6] - 2026-12-31
 
 ### Changed
