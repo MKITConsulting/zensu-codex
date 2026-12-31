@@ -89,6 +89,13 @@ All notable changes to `zensu-codex` are documented here. The format follows
 
 
 
+
+## [0.13.6] - 2026-12-31
+
+### Changed
+
+- **codex**: Guide hook approval through the Zensu page in Desktop (#145)
+
 ## [0.13.5] - 2026-12-30
 
 ### Fixed
