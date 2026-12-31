@@ -67,6 +67,32 @@ test('native output refreshes implementation and review before another prompt, d
   assert.equal(f.call().output, null);
 });
 
+test('the skill and full Zen hooks require verified completion before suggesting an archive', t => {
+  const f = fixture(t);
+  const skill = fs.readFileSync(path.join(plugin, 'skills/zen-mode/SKILL.md'), 'utf8');
+  const ordinary = f.call('UserPromptSubmit', { prompt: 'Are we done?' }).text;
+  f.change({ active: true, implComplete: true });
+  const review = f.call('UserPromptSubmit').text;
+  assert.ok(review.includes(reviewing));
+  f.call('PostToolUse', {}, ['--enabled', 'off']);
+  const restored = f.call('PostToolUse').text;
+  for (const [source, text] of Object.entries({ skill, ordinary, review, restored })) {
+    const flat = text.replace(/\s+/g, ' ');
+    for (const check of [
+      /final reply.*original goal is complete.*read-only evidence/,
+      /no uncommitted, untracked or unpushed work/,
+      /needed ignored files.*work in nested repositories/,
+      /no related background task, other session or CI run is still running/,
+      /no pull request for this work is open/,
+      /no question, failure or unverified item remains/,
+      /Only after all checks pass.*session is complete and can be archived/,
+      /questions-only sessions or any doubt, including unavailable checks, keep the session open/,
+      /missing or cleared progress line.*never proves completion/,
+      /Never archive or close the session yourself, even under the .*exception/i,
+    ]) assert.match(flat, check, `${source} must cover ${check}`);
+  }
+});
+
 for (const [label, flags] of [['close', { chainDone: true }], ['review convergence', { codeReviewDone: true }], ['self-review fix', { selfReviewFixed: true }], ['inactive', { active: false }]]) {
   test(`${label} immediately clears presentation without completion claims`, t => {
     const f = fixture(t);
@@ -76,6 +102,7 @@ for (const [label, flags] of [['close', { chainDone: true }], ['review convergen
     const result = f.call();
     assert.match(result.text, /ANCHOR: none/);
     assert.match(result.text, /No completion is asserted/);
+    assert.doesNotMatch(result.text, /can be archived/i);
     assert.ok(!result.text.includes(reviewing));
     assert.equal(f.call().output, null);
   });
@@ -91,6 +118,7 @@ for (const issue of ['missing', 'invalid', 'directory', 'symlink']) {
     if (issue === 'symlink') fs.symlinkSync(f.config, f.workflow);
     const r = f.call();
     assert.match(r.text, /ANCHOR: none/);
+    assert.doesNotMatch(r.text, /can be archived/i);
     if (issue !== 'missing') assert.match(r.stderr, /workflow state is invalid/);
     assert.equal(f.call().output, null);
   });

@@ -164,7 +164,23 @@ texts.
    stage always wins over an earlier one, so a skipped `--tdd-complete` never
    turns a converged or closed chain back into `▶implement`.
 7. **End with one next step.** End with exactly one clear next action, never two
-   parallel suggestions.
+   parallel suggestions. In the final reply, when the user's original goal is
+   complete, use current read-only evidence to check all of the following
+   before suggesting that the user archive this session.
+
+   - Verify that archiving would lose no uncommitted, untracked or unpushed
+     work. Check the session's worktree for needed ignored files and work in
+     nested repositories too. A clean `git status` alone cannot establish this.
+   - Check that no related background task, other session or CI run is still
+     running and that no pull request for this work is open.
+   - Confirm that no question, failure or unverified item remains. A missing
+     or cleared progress line, a closed review chain or a successful command
+     alone never proves completion.
+
+   Only after all checks pass, make the single closing step say, in the user's
+   language, “This session is complete and can be archived.” For questions-only
+   sessions or any doubt, including unavailable checks, keep the session open
+   and give an ordinary next step. Name any outstanding check that matters.
 
 **The warning exception.** Security warnings, irreversible or destructive
 actions, and anything touching credentials are rendered at full ordinary length
@@ -192,6 +208,11 @@ block, the chain-progress line and the next step only where the format leaves
 room.
 
 ## Scope
+
+Only the user decides whether to archive. Never archive or close the session
+yourself, even under the warning exception. The hook supplies guidance only.
+It grants no permission to inspect unrelated work or change anything to make
+the checks pass.
 
 This mode changes how answers are presented. It never changes what is true, what
 is verified, or what is reported. Do not drop a failing test, an unfinished step,

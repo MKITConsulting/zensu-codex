@@ -365,7 +365,7 @@ Invoke with `$name` (or via the `/skills` menu). Each is a `SKILL.md` with YAML
 | `$zensu-pr-team-review` | Multi-agent PR review: auto-cast a persona team, review in parallel, publish one consolidated GitHub review via `gh api`. |
 | `$zensu-pr-fix-findings` | Resolve every open PR review comment end-to-end: fix via the Zensu workflow, push, resolve threads, report back. |
 | `$zensu-autopilot` | Idea → ready, validated PR autonomously: one plan gate, then build + team-review + fix + validate-loop. Never auto-merges. |
-| `zensu:zen-mode` | Low-noise answers: the result first, a short session block, one next step, and the Zensu chain-progress line while a review chain runs. On by default; its `--on`/`--off` verbs record the choice per session, and `zen off` or `normal mode` leaves it in-band. It uses a bare `name`, so Codex lists it under the plugin namespace. |
+| `zensu:zen-mode` | Answers start with the result and include a short session block, a progress line during review and one next step. For completed work, Zen asks Codex to suggest archiving only after checking for work at risk, running tasks, open PRs and unresolved items. Questions-only sessions skip the suggestion. Only the user archives the session. Zen is on by default. Its `--on`/`--off` verbs record the choice per session, and `zen off` or `normal mode` leaves it in-band. It uses a bare `name`, so Codex lists it under the plugin namespace. |
 
 ### Subagents
 
