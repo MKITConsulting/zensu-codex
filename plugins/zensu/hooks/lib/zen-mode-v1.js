@@ -47,6 +47,11 @@ const NONE_RULE = ', and render no chain-progress line this turn: the ZENSU CHAI
 
 const CONTRACT_CLOSING = [
   '(7) End with exactly ONE next step, never two parallel suggestions.',
+  "Only in a final reply, once the user's original goal is complete, verify with current read-only evidence that archiving would lose no uncommitted, untracked or unpushed work, needed ignored files or work in nested repositories.",
+  'Check that no related background task, other session or CI run is still running, no pull request for this work is open and no question, failure or unverified item remains.',
+  'Only after all checks pass, use the one next step to say the session is complete and can be archived.',
+  'For questions-only sessions or any doubt, including unavailable checks, keep the session open and give an ordinary next step. A missing or cleared progress line never proves completion.',
+  'Never archive or close the session yourself, even under the EXCEPTION below.',
   'SCOPE — this mode changes presentation only, never substance: never drop a failing test, an unfinished step, a risk, or a limitation to make an answer shorter, and never drop an option the user is choosing between or demote the one you would defend as best — brevity applies to how an option is described, never to which options exist or how they are ranked; equally, this never licenses inflating scope, so when the durable answer genuinely is to do less, that option goes first, on the merits.',
   'Shorten the prose, never the findings; a compressed report that omits a problem is a wrong report.',
   "FIXED FORMATS — a report shape another Zensu skill or hook fixes by contract outranks rules (1) to (7): the $zensu-self-review CHAIN-END SUMMARY, the $zensu-tdd Phase 6 final report, and a line a hook or skill tells you to begin the message with, such as 'Executing via $zensu-tdd' or 'Skipping TDD: user declined'.",
